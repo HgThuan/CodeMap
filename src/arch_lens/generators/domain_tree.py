@@ -1,11 +1,13 @@
-"""Generator for `.ai-context/02-domain-tree.md` (Domain Catalog + Annotated Physical Tree)."""
+"""Generator for `.ai-context/02-domain-tree.md` (Zero-repetition Domain Map + Clean Tree)."""
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from arch_lens.config import ArchLensConfig
 from arch_lens.core.models import ArchitectureDocument, DomainOwnership, ModuleInfo
+from arch_lens.generators.system_map import SHORT_ROLE_LABELS
 
 
 @dataclass(slots=True)
@@ -14,14 +16,17 @@ class _TreeNode:
     files: list[tuple[str, ModuleInfo]] = field(default_factory=list)
 
 
-def _format_domain_badge(mod: ModuleInfo) -> str:
+def _short_role(mod: ModuleInfo) -> str:
+    return SHORT_ROLE_LABELS.get(mod.universal_role, "Helper")
+
+
+def _tree_annotation(mod: ModuleInfo) -> str:
+    role_tag = f"({_short_role(mod)})"
     if mod.domain_ownership == DomainOwnership.MULTI_DOMAIN:
-        return f"⚠️ [MULTI-DOMAIN: {', '.join(mod.domains)}]"
-    if mod.domain_ownership == DomainOwnership.SHARED:
-        return "[SHARED]"
-    if mod.domains:
-        return f"[{', '.join(mod.domains)}]"
-    return "[UNASSIGNED]"
+        return f"⚠️ [MULTI-DOMAIN: {', '.join(mod.domains)}] {role_tag}"
+    if mod.domain_ownership == DomainOwnership.EXCLUSIVE and mod.domains:
+        return f"[{mod.domains[0]}] {role_tag}"
+    return role_tag
 
 
 def render_domain_tree(
@@ -29,7 +34,7 @@ def render_domain_tree(
     config: ArchLensConfig,
     domain_filter: str | None = None,
 ) -> str:
-    """Render two-dimensional `02-domain-tree.md`: Domain Catalog + Annotated Physical Tree."""
+    """Render de-duplicated `02-domain-tree.md`: Domain Catalog + Shared Core + Physical Tree."""
     _ = config
     mod_by_file = {m.file_path: m for m in doc.modules}
     needle = domain_filter.strip().lower() if domain_filter else None
@@ -38,7 +43,10 @@ def render_domain_tree(
 
     title_suffix = f" (Filtered: `{domain_filter}`)" if domain_filter else ""
     lines: list[str] = [
-        f"# 02. Domain Catalog & Annotated Tree{title_suffix}",
+        f"# 02. Domain Map & Project Tree{title_suffix}",
+        "",
+        "> **Role Legend:** `(Entry)` API/CLI/Consumer · `(Logic)` Core orchestration · "
+        "`(Interface)` Port/ABC/Protocol · `(Infra)` DB/IO/Parser · `(Data)` Schema/Model",
         "",
         "## Part 1 — Business / Feature Domain Catalog",
         "",
@@ -46,57 +54,90 @@ def render_domain_tree(
 
     if not filtered_domains:
         lines.append("_No matching business domains found._")
+        lines.append("")
     else:
         for dom in filtered_domains:
-            lines.append(f"### Domain: `{dom.name}` (*{dom.source}*)")
+            lines.append(f"### `{dom.name}`")
             if dom.description:
                 lines.append(f"> {dom.description}")
             if dom.seed_entry_points:
                 eps = ", ".join(f"`{ep}`" for ep in dom.seed_entry_points)
-                lines.append(f"- **Seed Entry Points:** {eps}")
-            if dom.depends_on_domains:
-                deps = ", ".join(f"`{d}`" for d in dom.depends_on_domains)
-                lines.append(f"- **Depends On Domains:** {deps}")
+                lines.append(f"- **Entry Points:** {eps}")
 
-            lines.append(f"- **Core Files (Exclusive — {len(dom.core_files)}):**")
-            if not dom.core_files:
-                lines.append("  - _None (shares entry/adapter modules with other domains)_")
-            else:
-                for fp in dom.core_files:
-                    mod = mod_by_file.get(fp)
-                    if mod and not mod.is_key_file:
-                        continue
-                    role_str = f"[{mod.universal_role.value}]" if mod else ""
-                    summary = f" — {mod.role_summary}" if mod and mod.role_summary else ""
-                    lines.append(f"  - `{fp}` `{role_str}`{summary}")
-
-            lines.append(
-                f"- **Shared / Overlapping Files ({len(dom.shared_or_overlapping_files)}):**"
+            core_key = [
+                fp for fp in dom.core_files if fp in mod_by_file and mod_by_file[fp].is_key_file
+            ]
+            multi_dom_files = [
+                fp
+                for fp in dom.shared_or_overlapping_files
+                if fp in mod_by_file
+                and mod_by_file[fp].is_key_file
+                and mod_by_file[fp].domain_ownership == DomainOwnership.MULTI_DOMAIN
+            ]
+            shared_count = sum(
+                1
+                for fp in dom.shared_or_overlapping_files
+                if fp in mod_by_file
+                and mod_by_file[fp].is_key_file
+                and mod_by_file[fp].domain_ownership == DomainOwnership.SHARED
             )
-            if not dom.shared_or_overlapping_files:
-                lines.append("  - _None_")
+
+            if core_key:
+                lines.append(f"- **Core Files ({len(core_key)}):**")
+                for fp in core_key:
+                    mod = mod_by_file[fp]
+                    summary = f" — {mod.role_summary}" if mod.role_summary else ""
+                    lines.append(f"  - `{fp}` `({_short_role(mod)})`{summary}")
             else:
-                for fp in dom.shared_or_overlapping_files:
-                    mod = mod_by_file.get(fp)
-                    if mod and not mod.is_key_file:
-                        continue
-                    badge = _format_domain_badge(mod) if mod else "[SHARED]"
-                    role_str = f"[{mod.universal_role.value}]" if mod else ""
-                    lines.append(f"  - `{fp}` {badge} `{role_str}`")
+                lines.append("- **Core Files:** _Uses shared engine/adapter modules below_")
+
+            if multi_dom_files:
+                lines.append(f"- **Cross-Domain Overlaps ({len(multi_dom_files)}):**")
+                for fp in multi_dom_files:
+                    mod = mod_by_file[fp]
+                    others = ", ".join(mod.domains)
+                    lines.append(f"  - ⚠️ `{fp}` `({_short_role(mod)})` — shared by `{others}`")
+
+            if shared_count > 0:
+                lines.append(
+                    f"- **Shared Foundation:** uses **{shared_count}** shared file(s) "
+                    "(listed once in *Shared Foundation* below)."
+                )
             lines.append("")
 
-    # Part 2: Annotated Physical Directory Tree
+    # List Shared Foundation ONCE (grouped cleanly by folder — zero copy-paste!)
+    shared_mods = [
+        m for m in doc.modules if m.is_key_file and m.domain_ownership == DomainOwnership.SHARED
+    ]
+    if shared_mods and needle is None:
+        lines.extend(
+            [
+                f"### Shared Foundation ({len(shared_mods)} files — used across 3+ flows)",
+                "",
+            ]
+        )
+        by_folder: dict[str, list[ModuleInfo]] = defaultdict(list)
+        for mod in shared_mods:
+            folder = mod.file_path.rsplit("/", 1)[0] if "/" in mod.file_path else "."
+            by_folder[folder].append(mod)
+
+        for folder in sorted(by_folder.keys()):
+            lines.append(f"- **`{folder}/`**")
+            for mod in by_folder[folder]:
+                fname = mod.file_path.rsplit("/", 1)[-1]
+                summary = f" — {mod.role_summary}" if mod.role_summary else ""
+                lines.append(f"  - `{fname}` `({_short_role(mod)})`{summary}")
+        lines.append("")
+
+    # Part 2: Clean Annotated Physical Tree
     lines.extend(
         [
             "## Part 2 — Annotated Physical Tree",
-            "",
-            "Legend: `[Domain]` `[Universal Role]` — `⚠️` marks files overlapping 2+ domains.",
             "",
             "```text",
         ]
     )
 
-    visible_modules: list[ModuleInfo] = []
     if needle is None:
         visible_modules = list(doc.modules)
     else:
@@ -144,10 +185,9 @@ def _render_tree_node(node: _TreeNode, prefix: str, out_lines: list[str]) -> Non
             _render_tree_node(payload, child_prefix, out_lines)
         elif kind == "file":
             assert isinstance(payload, ModuleInfo)
-            dom_badge = _format_domain_badge(payload)
-            role_badge = f"[{payload.universal_role.value}]"
+            tag = _tree_annotation(payload)
             summary = f" — {payload.role_summary}" if payload.role_summary else ""
-            out_lines.append(f"{prefix}{connector}{name}  {dom_badge} {role_badge}{summary}")
+            out_lines.append(f"{prefix}{connector}{name}  {tag}{summary}")
         else:
             count = int(payload)  # type: ignore[arg-type]
-            out_lines.append(f"{prefix}{connector}(+ {count} boilerplate file(s): {name})")
+            out_lines.append(f"{prefix}{connector}(+ {count} boilerplate: {name})")

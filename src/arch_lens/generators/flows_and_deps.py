@@ -1,4 +1,4 @@
-"""Generator for `.ai-context/03-flows-and-deps.md`."""
+"""Generator for `.ai-context/03-flows-and-deps.md` (Clean linear paths + concise diagrams)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ from arch_lens.core.models import (
     ArchitectureDocument,
     DomainOwnership,
     ExecutionFlow,
+    FlowStep,
     FlowType,
     ResolutionStatus,
     RiskLevel,
 )
+from arch_lens.generators.system_map import SHORT_ROLE_LABELS
 
 
 def _mermaid_node_id(prefix: str, raw: str) -> str:
@@ -45,28 +47,96 @@ def _risk_badge(risk: RiskLevel) -> str:
     return "🟢 LOW"
 
 
+def format_linear_flow_path(flow: ExecutionFlow) -> str:
+    """Build a crisp 1-line human-readable execution path (`Entry -> Step 1 -> Step 2`)."""
+    entry_label = flow.entry_symbol.split(".")[-1]
+    chain: list[str] = [f"`{entry_label}`"]
+    seen_labels: set[str] = {entry_label}
+
+    boundary_steps = _select_key_steps(flow, limit=8)
+    for st in boundary_steps:
+        if st.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED:
+            lbl = f"`{st.callee}()` *(⚠️ dynamic)*"
+            key = f"dyn:{st.callee}"
+        else:
+            short = _short_symbol_call(st.callee).removesuffix("()")
+            lbl = f"`{short}` *(DI)*" if st.via_di_edge else f"`{short}`"
+            key = short
+        if key not in seen_labels:
+            seen_labels.add(key)
+            chain.append(lbl)
+
+    for res in flow.touched_resources[:3]:
+        chain.append(f"`{res}`")
+
+    return " → ".join(chain)
+
+
+def _select_key_steps(flow: ExecutionFlow, limit: int = 14) -> list[FlowStep]:
+    boundary_steps = [
+        s
+        for s in flow.steps
+        if s.caller_file != s.callee_file
+        or s.via_di_edge
+        or s.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED
+    ]
+    candidates = boundary_steps if len(boundary_steps) >= 2 else flow.steps
+
+    deduped: list[FlowStep] = []
+    seen: set[tuple[str, str, str]] = set()
+    for st in candidates:
+        sig_key = (
+            st.caller_file,
+            st.callee_file or "__DYNAMIC__",
+            _short_symbol_call(st.callee),
+        )
+        if sig_key in seen:
+            continue
+        seen.add(sig_key)
+        deduped.append(st)
+        if len(deduped) >= limit:
+            break
+    return deduped
+
+
 def render_flows_and_deps(doc: ArchitectureDocument, config: ArchLensConfig) -> str:
-    """Render `03-flows-and-deps.md` covering Sync Flows, Async/Concurrency, and Impact/Overlap."""
+    """Render readable `03-flows-and-deps.md` with 1-line flow summaries + de-noised diagrams."""
     lines: list[str] = [
         "# 03. Execution Flows, Concurrency & Impact Matrix",
         "",
         "## 1. Synchronous Execution Flows",
+        "",
+        "> **Diagram Legend:** Solid arrow (`->>`) = verified AST call · "
+        "Dotted arrow (`-->>`) = DI interface dispatch (`[IMPLEMENTED_BY]`) "
+        "or unresolved dynamic call (`⚠️ [DYNAMIC / UNRESOLVED]`).",
         "",
     ]
 
     sync_flows = [f for f in doc.execution_flows if f.flow_type == FlowType.SYNC]
     if not sync_flows:
         lines.append("_No synchronous entry point flows detected._")
+        lines.append("")
     else:
         shown_flows = sync_flows[: config.output.max_flows_in_diagram]
+        # Quick 1-line overview table of all flows first
+        lines.append("### Flow Summary (Read in 10 Seconds)")
+        lines.append("")
         for fl in shown_flows:
+            dom = f" `[{fl.domain}]`" if fl.domain else ""
+            lines.append(f"- **{fl.name}**{dom}: {format_linear_flow_path(fl)}")
+        lines.append("")
+
+        # Detailed Mermaid diagrams only for substantive multi-step flows
+        substantive = [fl for fl in shown_flows if len(_select_key_steps(fl)) >= 2]
+        if not substantive:
+            substantive = [fl for fl in shown_flows if fl.steps]
+
+        for fl in substantive[:6]:
             lines.extend(_render_single_sync_flow(fl))
+
         if len(sync_flows) > len(shown_flows):
             rem = len(sync_flows) - len(shown_flows)
-            lines.append(
-                f"_({rem} additional synchronous flow(s) available in `architecture.json` "
-                f"and via MCP `get_execution_flows`.)_"
-            )
+            lines.append(f"_({rem} additional flow(s) available via MCP `get_execution_flows`.)_")
             lines.append("")
 
     # Section 2: Concurrent & Async Flows
@@ -84,70 +154,69 @@ def render_flows_and_deps(doc: ArchitectureDocument, config: ArchLensConfig) -> 
         lines.append("_No background workers, async brokers, or thread pools detected._")
         lines.append("")
     else:
+        if async_flows:
+            lines.append("### Async / Scheduled Entry Flows")
+            lines.append("")
+            for fl in async_flows[:10]:
+                lines.append(f"- **{fl.name}**: {format_linear_flow_path(fl)}")
+            lines.append("")
+
         if cmap.background_workers:
             lines.append("### Background Workers & Scheduled Jobs")
             lines.append("")
             for wk in cmap.background_workers:
                 lines.append(
-                    f"- `{wk.kind.value}` in `{wk.file_path}:{wk.line}` — "
-                    f"`{wk.symbol}` ({wk.detail or wk.library or 'worker'})"
+                    f"- `{wk.kind.value}` `{wk.symbol.split('.')[-1]}` "
+                    f"(`{wk.file_path}:{wk.line}`) — {wk.detail or wk.library or 'worker'}"
                 )
             lines.append("")
 
         if cmap.thread_and_async_spawns:
-            lines.append("### Threading & Async Parallel Spawns")
+            lines.append("### Threading & Async Spawns")
             lines.append("")
             for sp in cmap.thread_and_async_spawns:
                 lines.append(
-                    f"- `{sp.kind.value}` in `{sp.file_path}:{sp.line}` — "
-                    f"`{sp.symbol}` → `{sp.detail or sp.target_callable or 'spawn'}`"
+                    f"- `{sp.kind.value}` in `{sp.file_path}:{sp.line}` → "
+                    f"`{sp.detail or sp.target_callable or 'spawn'}`"
                 )
             lines.append("")
 
         if cmap.locks:
-            lines.append("### Synchronization Primitives & Locks")
+            lines.append("### Synchronization Locks")
             lines.append("")
             for lk in cmap.locks:
-                lines.append(
-                    f"- `LOCK` `{lk.lock_name or 'unnamed'}` in `{lk.file_path}:{lk.line}` "
-                    f"(`{lk.detail or lk.library or 'lock'}`)"
-                )
+                lines.append(f"- `LOCK` `{lk.lock_name or 'unnamed'}` (`{lk.file_path}:{lk.line}`)")
             lines.append("")
 
         if cmap.channel_links:
             lines.extend(
                 [
-                    "### Producer → Topic / Queue → Consumer Topology",
+                    "### Event & Task Channels (`Producer → Queue/Topic → Consumer`)",
                     "",
                     "```mermaid",
                     "flowchart LR",
                 ]
             )
-            for idx, link in enumerate(cmap.channel_links[:20]):
+            for idx, link in enumerate(cmap.channel_links[:15]):
                 ch_id = _mermaid_node_id(f"CH{idx}", link.channel_name)
                 broker_lbl = f" ({link.broker_or_library})" if link.broker_or_library else ""
                 ch_label = link.channel_name.replace('"', "'") + broker_lbl
-                lines.append(f'    {ch_id}[["Queue/Topic: {ch_label}"]]')
-                for p_idx, prod in enumerate(link.producers[:6]):
+                lines.append(f'    {ch_id}[["{ch_label}"]]')
+                for p_idx, prod in enumerate(link.producers[:5]):
                     pid = _mermaid_node_id(f"P{idx}_{p_idx}", prod)
-                    p_short = prod.split(".")[-1]
-                    lines.append(f'    {pid}["{p_short}"] -->|"publish"| {ch_id}')
-                for c_idx, cons in enumerate(link.consumers[:6]):
+                    lines.append(f'    {pid}["{prod.split(".")[-1]}"] --> {ch_id}')
+                for c_idx, cons in enumerate(link.consumers[:5]):
                     cid = _mermaid_node_id(f"C{idx}_{c_idx}", cons)
-                    c_short = cons.split(".")[-1]
-                    lines.append(f'    {ch_id} -->|"consume"| {cid}["{c_short}"]')
+                    lines.append(f'    {ch_id} --> {cid}["{cons.split(".")[-1]}"]')
             lines.extend(["```", ""])
 
-    lines.append("### Concurrency Hotspots (Shared Resource Contention)")
-    lines.append("")
-    if not cmap.hotspots:
-        lines.append("✅ _No high-contention shared resource race hotspots detected._")
-        lines.append("")
-    else:
+    if cmap.hotspots:
         lines.extend(
             [
-                "| Resource | Type | Risk | Writers | Readers | Locks | Warning |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+                "### Concurrency Hotspots (Shared Resource Contention)",
+                "",
+                "| Resource | Risk | Writers | Readers | Locks |",
+                "| :--- | :--- | :--- | :--- | :--- |",
             ]
         )
         for hs in cmap.hotspots:
@@ -155,39 +224,39 @@ def render_flows_and_deps(doc: ArchitectureDocument, config: ArchLensConfig) -> 
             readers_str = ", ".join(f"`{r.split('.')[-1]}`" for r in hs.readers[:3]) or "—"
             locks_str = ", ".join(f"`{lk}`" for lk in hs.locks_detected) or "⚠️ None"
             lines.append(
-                f"| `{hs.resource_name}` | `{hs.resource_type}` | {_risk_badge(hs.risk_level)} | "
-                f"{writers_str} | {readers_str} | {locks_str} | {hs.warning} |"
+                f"| `{hs.resource_name}` | {_risk_badge(hs.risk_level)} | "
+                f"{writers_str} | {readers_str} | {locks_str} |"
             )
+        lines.append("")
+    else:
+        lines.append("✅ _No concurrent shared-resource contention hotspots detected._")
         lines.append("")
 
     # Section 3: Cross-Domain Overlap & Impact Matrix
     lines.extend(["## 3. Cross-Domain Overlap & Impact Matrix", ""])
     dgraph = doc.dependency_graph
 
-    lines.append("### Cross-Domain Overlap Matrix")
-    lines.append("")
-    if not dgraph.overlap_matrix:
-        lines.append("_No multi-domain overlapping files detected._")
-        lines.append("")
-    else:
+    multi_overlaps = [
+        ov for ov in dgraph.overlap_matrix if ov.ownership == DomainOwnership.MULTI_DOMAIN
+    ]
+    if multi_overlaps:
         lines.extend(
             [
-                "| File | Ownership | Universal Role | Touching Domains | Risk |",
-                "| :--- | :--- | :--- | :--- | :--- |",
+                "### Multi-Domain Overlap Warnings (`⚠️`)",
+                "",
+                "| File | Role | Overlapping Domains | Risk |",
+                "| :--- | :--- | :--- | :--- |",
             ]
         )
-        for ov in dgraph.overlap_matrix[: config.output.max_impact_rows]:
-            own_lbl = (
-                "⚠️ `MULTI_DOMAIN`" if ov.ownership == DomainOwnership.MULTI_DOMAIN else "`SHARED`"
-            )
+        for ov in multi_overlaps[: config.output.max_impact_rows]:
+            role_lbl = SHORT_ROLE_LABELS.get(ov.universal_role, "Helper")
             doms = ", ".join(f"`{d}`" for d in ov.domains)
             lines.append(
-                f"| `{ov.file_path}` | {own_lbl} | `[{ov.universal_role.value}]` | "
-                f"{doms} | {_risk_badge(ov.risk_level)} |"
+                f"| `{ov.file_path}` | `{role_lbl}` | {doms} | {_risk_badge(ov.risk_level)} |"
             )
         lines.append("")
 
-    lines.append("### Circular Dependencies (`simple_cycles`)")
+    lines.append("### Circular Dependencies")
     lines.append("")
     if not dgraph.cycles:
         lines.append("✅ _No circular module dependencies detected._")
@@ -195,78 +264,67 @@ def render_flows_and_deps(doc: ArchitectureDocument, config: ArchLensConfig) -> 
     else:
         for cyc in dgraph.cycles[:15]:
             chain = " → ".join(f"`{node}`" for node in [*cyc, cyc[0]])
-            lines.append(f"- ⚠️ Cycle: {chain}")
+            lines.append(f"- ⚠️ {chain}")
         lines.append("")
 
-    lines.append("### File Impact Matrix")
+    lines.append("### Impact Matrix (Top Blast-Radius Files)")
     lines.append("")
-    if not dgraph.impact_matrix:
-        lines.append("_No module dependencies recorded._")
+    meaningful_impact = [
+        r
+        for r in dgraph.impact_matrix
+        if r.risk_level in {RiskLevel.HIGH, RiskLevel.MEDIUM} or r.in_degree > 0
+    ]
+    if not meaningful_impact:
+        lines.append("_No inter-module dependencies recorded._")
         lines.append("")
     else:
         max_rows = config.output.max_impact_rows
-        shown_impact = dgraph.impact_matrix[:max_rows]
+        shown_impact = meaningful_impact[:max_rows]
         lines.extend(
             [
-                "| File | Universal Role | Domains | Risk "
-                "| Dependents (Direct / Indirect) | Rationale |",
-                "| :--- | :--- | :--- | :--- | :---: | :--- |",
+                "| File | Role | Risk | Dependents (Direct / Indirect) | Why |",
+                "| :--- | :--- | :--- | :---: | :--- |",
             ]
         )
         for rec in shown_impact:
-            dom_str = ", ".join(rec.domains) if rec.domains else "UNASSIGNED"
-            if rec.domain_ownership == DomainOwnership.MULTI_DOMAIN:
-                dom_str = f"⚠️ {dom_str}"
+            role_lbl = SHORT_ROLE_LABELS.get(rec.universal_role, "Helper")
             dep_counts = f"**{len(rec.direct_dependents)}** / {len(rec.indirect_dependents)}"
+            why_parts: list[str] = []
+            if rec.in_cycle:
+                why_parts.append("in cycle")
+            if rec.domain_ownership == DomainOwnership.MULTI_DOMAIN:
+                why_parts.append(f"⚠️ overlap: {', '.join(rec.domains)}")
+            elif rec.domain_ownership == DomainOwnership.SHARED:
+                why_parts.append("shared core")
+            elif rec.domains:
+                why_parts.append(rec.domains[0])
             lines.append(
-                f"| `{rec.file_path}` | `[{rec.universal_role.value}]` | `{dom_str}` | "
-                f"{_risk_badge(rec.risk_level)} | {dep_counts} | {rec.rationale} |"
+                f"| `{rec.file_path}` | `{role_lbl}` | {_risk_badge(rec.risk_level)} | "
+                f"{dep_counts} | {'; '.join(why_parts) or '—'} |"
             )
         if len(dgraph.impact_matrix) > len(shown_impact):
             lines.append("")
             lines.append(
-                f"_Showing top {len(shown_impact)} of {len(dgraph.impact_matrix)} files by risk. "
-                "Query `get_file_impact(file_path)` or `.ai-context/architecture.json` "
-                "for full records._"
+                f"_Showing {len(shown_impact)} of {len(dgraph.impact_matrix)} files "
+                "(query `get_file_impact(file_path)` for any specific file)._"
             )
         lines.append("")
-
-    if dgraph.edges:
-        lines.extend(
-            [
-                "### Core Module Dependency Graph",
-                "",
-                "```mermaid",
-                "flowchart LR",
-            ]
-        )
-        for edge in dgraph.edges[:30]:
-            sid = _mermaid_node_id("M", edge.source)
-            tid = _mermaid_node_id("M", edge.target)
-            s_lbl = _short_file_label(edge.source)
-            t_lbl = _short_file_label(edge.target)
-            lines.append(f'    {sid}["{s_lbl}"] --> {tid}["{t_lbl}"]')
-        lines.extend(["```", ""])
 
     return "\n".join(lines)
 
 
 def _render_single_sync_flow(flow: ExecutionFlow) -> list[str]:
-    dom_tag = f" (`[{flow.domain}]`)" if flow.domain else ""
+    dom_tag = f" (`{flow.domain}`)" if flow.domain else ""
     out: list[str] = [
-        f"### Flow: {flow.name}{dom_tag}",
-        f"- **Entry Point:** `{flow.entry_point_id}` (`{flow.entry_file}`)",
-        f"- **Touched Files ({len(flow.touched_files)}):** "
-        + ", ".join(f"`{_short_file_label(f)}`" for f in flow.touched_files[:8])
-        + (" ..." if len(flow.touched_files) > 8 else ""),
+        f"### Detail: {flow.name}{dom_tag}",
+        f"- **Path:** {format_linear_flow_path(flow)}",
     ]
     if flow.has_unresolved_hops:
-        out.append("- **Resolution Note:** ⚠️ Contains `[DYNAMIC / UNRESOLVED]` call hop(s).")
-
+        out.append("- ⚠️ Contains `[DYNAMIC / UNRESOLVED]` call hop(s) needing manual check.")
     out.append("")
-    if not flow.steps:
-        out.append("_Single-handler leaf entry point (no downstream internal calls)._")
-        out.append("")
+
+    diagram_steps = _select_key_steps(flow, limit=14)
+    if not diagram_steps:
         return out
 
     participants: dict[str, str] = {}
@@ -275,34 +333,27 @@ def _render_single_sync_flow(flow: ExecutionFlow) -> list[str]:
         if file_key not in participants:
             pid = f"P{len(participants)}"
             participants[file_key] = f"participant {pid} as {display}"
-        decl = participants[file_key]
-        return decl.split()[1]
+        return participants[file_key].split()[1]
 
     seq_edges: list[str] = []
     get_pid(flow.entry_file, _short_file_label(flow.entry_file))
 
-    boundary_steps = [
-        s
-        for s in flow.steps
-        if s.caller_file != s.callee_file
-        or s.via_di_edge
-        or s.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED
-    ]
-    diagram_steps = boundary_steps[:18] if len(boundary_steps) >= 3 else flow.steps[:18]
-
     for step in diagram_steps:
         src_pid = get_pid(step.caller_file, _short_file_label(step.caller_file))
         if step.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED:
-            dyn_pid = get_pid("__DYNAMIC__", "Dynamic_DI_Target")
+            dyn_pid = get_pid("__DYNAMIC__", "Dynamic_Target")
             msg = _clean_seq_msg(f"{step.callee}() [DYNAMIC / UNRESOLVED]")
             seq_edges.append(f"    {src_pid}-->>{dyn_pid}: {msg}")
         else:
             dst_file = step.callee_file or step.caller_file
             dst_pid = get_pid(dst_file, _short_file_label(dst_file))
-            tag = "[IMPLEMENTED_BY]" if step.via_di_edge else "[VERIFIED]"
-            arrow = "-->>" if step.via_di_edge else "->>"
-            msg = _clean_seq_msg(f"{_short_symbol_call(step.callee)} {tag}")
-            seq_edges.append(f"    {src_pid}{arrow}{dst_pid}: {msg}")
+            call_lbl = _short_symbol_call(step.callee)
+            if step.via_di_edge:
+                msg = _clean_seq_msg(f"{call_lbl} [IMPLEMENTED_BY]")
+                seq_edges.append(f"    {src_pid}-->>{dst_pid}: {msg}")
+            else:
+                msg = _clean_seq_msg(call_lbl)
+                seq_edges.append(f"    {src_pid}->>{dst_pid}: {msg}")
 
     out.append("```mermaid")
     out.append("sequenceDiagram")

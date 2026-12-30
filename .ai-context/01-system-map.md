@@ -1,61 +1,50 @@
 # 01. System Map — `Codemap`
 
-## 1. Tech Stack & Architecture Overview
+## 1. Quick Brief
 
-- **Detected Architecture Style:** `clean_hexagonal` (*auto_detected*)
-- **Architecture Signals:** 3 Port -> Adapter DI binding(s) detected; 1 [PORT / CONTRACT] module(s); 5 inferred business/feature domain(s)
-- **Languages:** `python` (26 files)
-- **Frameworks & Libraries:** `MCP (FastMCP)`, `NetworkX`, `Pydantic`, `Rich`, `Tree-sitter`, `Typer`
-- **Package Managers:** `uv`
-- **Codebase Scale:** 26 files / 6,202 lines
-- **Source Fingerprint:** `sha256:3461d645efa4e7e1`
+- **Architecture:** `clean_hexagonal` (*auto_detected*) — 3 Port -> Adapter DI binding(s) detected; 1 [PORT / CONTRACT] module(s); 5 inferred business/feature domain(s)
+- **Stack:** `python` (26) | Frameworks: `MCP (FastMCP)`, `NetworkX`, `Pydantic`, `Rich`, `Tree-sitter`, `Typer` | Package: `uv`
+- **Scale:** 26 files (6,597 lines) | Cycles: **0** | Concurrency Hotspots: **0**
+- **Core Bottlenecks (`HIGH` impact):** `src/arch_lens/core/models.py`, `src/arch_lens/config.py`, `src/arch_lens/core/languages/base.py`, `src/arch_lens/generators/system_map.py`
 
-### Universal Role Distribution
+## 2. Architecture Diagram
 
-- `[INGRESS]`: **3** file(s)
-- `[CORE / USE-CASE]`: **10** file(s)
-- `[PORT / CONTRACT]`: **1** file(s)
-- `[EGRESS / INFRA]`: **5** file(s)
-- `[ENTITY / MODEL]`: **2** file(s)
-- `[UNKNOWN]`: **5** file(s)
+```mermaid
+flowchart LR
+    subgraph Modules["System Modules"]
+        PKG_adapters["adapters/ (2 files)"]
+        PKG_arch_lens["arch_lens/ (3 files)"]
+        PKG_core["core/ (9 files)"]
+        PKG_generators["generators/ (7 files)"]
+    end
+    PKG_adapters -->|"5"| PKG_arch_lens
+    PKG_adapters -->|"5"| PKG_core
+    PKG_adapters -->|"5"| PKG_generators
+    PKG_arch_lens -->|"1"| PKG_adapters
+    PKG_arch_lens -->|"1"| PKG_core
+    PKG_core -->|"5"| PKG_arch_lens
+    PKG_core -->|"5"| PKG_generators
+    PKG_generators -->|"5"| PKG_arch_lens
+    PKG_generators -->|"4"| PKG_core
+    subgraph DI["Interfaces & Implementations (DI)"]
+        PORT_arch_lens_core_languages_base_BaseLanguageExtractor["Interface: BaseLanguageExtractor"]
+        PORT_arch_lens_core_languages_base_BaseLanguageExtractor -.->|"implemented by"| ADAPT_arch_lens_core_languages_java_JavaExtractor["JavaExtractor"]
+        PORT_arch_lens_core_languages_base_BaseLanguageExtractor -.->|"implemented by"| ADAPT_arch_lens_core_languages_python_PythonExtractor["PythonExtractor"]
+        PORT_arch_lens_core_languages_base_BaseLanguageExtractor -.->|"implemented by"| ADAPT_arch_lens_core_languages_typescript_TypeScriptExtractor["TypeScriptExtractor"]
+    end
+```
 
-## 2. System Entry Points
+## 3. Entry Points
 
-| Entry Point ID | Kind | Trigger / Route | Handler | File |
+| Entry Point | Type | Trigger / Route | Handler | Location |
 | :--- | :--- | :--- | :--- | :--- |
 | `cli:export` | `cli_command` | `export` | `export` | `src/arch_lens/adapters/cli.py:157` |
 | `cli:init` | `cli_command` | `init` | `init` | `src/arch_lens/adapters/cli.py:58` |
 | `cli:serve` | `cli_command` | `serve` | `serve` | `src/arch_lens/adapters/cli.py:190` |
 | `cli:sync` | `cli_command` | `sync` | `sync` | `src/arch_lens/adapters/cli.py:102` |
-| `mcp:get_domain_tree` | `http_route` | `MCP_TOOL mcp://get_domain_tree` | `get_domain_tree` | `src/arch_lens/adapters/mcp_server.py:457` |
-| `mcp:get_execution_flows` | `http_route` | `MCP_TOOL mcp://get_execution_flows` | `get_execution_flows` | `src/arch_lens/adapters/mcp_server.py:467` |
-| `mcp:get_feature_slice` | `http_route` | `MCP_TOOL mcp://get_feature_slice` | `get_feature_slice` | `src/arch_lens/adapters/mcp_server.py:479` |
-| `mcp:get_file_impact` | `http_route` | `MCP_TOOL mcp://get_file_impact` | `get_file_impact` | `src/arch_lens/adapters/mcp_server.py:462` |
-| `mcp:get_system_overview` | `http_route` | `MCP_TOOL mcp://get_system_overview` | `get_system_overview` | `src/arch_lens/adapters/mcp_server.py:452` |
+| `mcp:get_domain_tree` | `http_route` | `MCP_TOOL mcp://get_domain_tree` | `get_domain_tree` | `src/arch_lens/adapters/mcp_server.py:459` |
+| `mcp:get_execution_flows` | `http_route` | `MCP_TOOL mcp://get_execution_flows` | `get_execution_flows` | `src/arch_lens/adapters/mcp_server.py:469` |
+| `mcp:get_feature_slice` | `http_route` | `MCP_TOOL mcp://get_feature_slice` | `get_feature_slice` | `src/arch_lens/adapters/mcp_server.py:481` |
+| `mcp:get_file_impact` | `http_route` | `MCP_TOOL mcp://get_file_impact` | `get_file_impact` | `src/arch_lens/adapters/mcp_server.py:464` |
+| `mcp:get_system_overview` | `http_route` | `MCP_TOOL mcp://get_system_overview` | `get_system_overview` | `src/arch_lens/adapters/mcp_server.py:454` |
 | `main:src/arch_lens/__main__.py` | `main` | `__main__` | `__main__` | `src/arch_lens/__main__.py:7` |
-
-## 3. High-Level Architecture Diagram
-
-```mermaid
-flowchart LR
-    subgraph Domains["Business / Feature Domains"]
-        DOM_Export["Export (0 core, 1 entry)"]
-        DOM_Init["Init (1 core, 1 entry)"]
-        DOM_McpServer["McpServer (0 core, 5 entry)"]
-        DOM_Serve["Serve (0 core, 1 entry)"]
-        DOM_Sync["Sync (0 core, 1 entry)"]
-    end
-    DOM_SHARED[("[SHARED Foundation (18 files)]")]
-    DOM_McpServer -->|"6"| DOM_SHARED
-    DOM_McpServer -->|"1"| DOM_Serve
-    DOM_SHARED -->|"1"| DOM_Init
-    DOM_SHARED -->|"2"| DOM_McpServer
-    DOM_SHARED -->|"2"| DOM_Serve
-    DOM_Serve -->|"1"| DOM_McpServer
-    DOM_Serve -->|"6"| DOM_SHARED
-    subgraph DI["Dependency Inversion (Ports & Adapters)"]
-        PORT0_BaseLanguageExtractor["[PORT] BaseLanguageExtractor"] -.->|"IMPLEMENTED_BY"| ADAPT0_JavaExtractor["[ADAPTER] JavaExtractor"]
-        PORT1_BaseLanguageExtractor["[PORT] BaseLanguageExtractor"] -.->|"IMPLEMENTED_BY"| ADAPT1_PythonExtractor["[ADAPTER] PythonExtractor"]
-        PORT2_BaseLanguageExtractor["[PORT] BaseLanguageExtractor"] -.->|"IMPLEMENTED_BY"| ADAPT2_TypeScriptExtractor["[ADAPTER] TypeScriptExtractor"]
-    end
-```

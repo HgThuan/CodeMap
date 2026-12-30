@@ -43,8 +43,8 @@ def test_all_five_mcp_tools_and_auto_refresh_on_stale_source(hexagonal_repo: Pat
     assert "Quick Risk Snapshot" in overview
 
     # Domain tree (filtered + invalid domain hint)
-    orders_tree = tool_get_domain_tree(hexagonal_repo, domain="Orders")
-    assert "Domain: `Orders`" in orders_tree
+    orders_tree = tool_get_domain_tree(hexagonal_repo, domain="Order")
+    assert "### `Order`" in orders_tree
     missing_dom = tool_get_domain_tree(hexagonal_repo, domain="NonExistentDomain")
     assert "Available domains" in missing_dom
 

@@ -26,9 +26,10 @@ def test_hexagonal_di_domains_flows_concurrency_and_slice(hexagonal_repo: Path) 
     assert ("OrderRepoPort", "PostgresOrderRepo", "inherits") in di_pairs
     assert ("PaymentGatewayProtocol", "StripeGateway", "structural_protocol") in di_pairs
 
-    # 2. Domain Inference & Multi-Domain Overlap
+    # 2. Domain Inference & Overlap (merges /api/v1/orders + order.created -> Order)
     domain_names = {d.name for d in doc.domains}
-    assert "Orders" in domain_names
+    assert "Order" in domain_names
+    assert "Orders" not in domain_names
     assert "Billing" in domain_names
 
     mod_by_path = {m.file_path: m for m in doc.modules}
@@ -86,3 +87,52 @@ def test_circular_dependency_detection(tmp_repo: Path) -> None:
     assert len(doc.dependency_graph.cycles) == 1
     cycle_set = set(doc.dependency_graph.cycles[0])
     assert cycle_set == {"src/cyc/a.py", "src/cyc/b.py"}
+
+
+def test_fastapi_router_prefix_untyped_depends_and_django_cbv(tmp_repo: Path) -> None:
+    pkg = tmp_repo / "src" / "webapp"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+    (pkg / "service.py").write_text(
+        "class InvoiceService:\n"
+        "    def issue(self, amount: float) -> dict:\n"
+        '        return {"amount": amount}\n\n'
+        "def get_invoice_service() -> InvoiceService:\n"
+        "    return InvoiceService()\n",
+        encoding="utf-8",
+    )
+
+    (pkg / "routes.py").write_text(
+        "from fastapi import APIRouter, Depends\n"
+        "from webapp.service import get_invoice_service\n\n"
+        'router = APIRouter(prefix="/api/v1/invoices")\n\n'
+        '@router.post("/")\n'
+        "def create_invoice(svc=Depends(get_invoice_service)) -> dict:\n"
+        "    return svc.issue(99.0)\n",
+        encoding="utf-8",
+    )
+
+    (pkg / "views.py").write_text(
+        "from rest_framework.views import APIView\n"
+        "from webapp.service import InvoiceService\n\n"
+        "class PaymentAPIView(APIView):\n"
+        "    def post(self, request):\n"
+        "        svc = InvoiceService()\n"
+        "        return svc.issue(50.0)\n",
+        encoding="utf-8",
+    )
+
+    cfg = ArchLensConfig()
+    scan = ProjectScanner(tmp_repo, cfg).scan()
+    modules = CodeParser(cfg).parse_all(scan.files)
+    doc = ArchitectureGraphAnalyzer(cfg).analyze(scan, modules)
+
+    # FastAPI APIRouter(prefix=...) + untyped Depends(...) resolves InvoiceService.issue
+    inv_flow = next(f for f in doc.execution_flows if "/api/v1/invoices" in f.entry_point_id)
+    assert inv_flow.domain == "Invoice"
+    assert any(st.callee.endswith("InvoiceService.issue") for st in inv_flow.steps)
+
+    # Django DRF APIView detected as HTTP_ROUTE entry point and traces into InvoiceService.issue
+    cbv_flow = next(f for f in doc.execution_flows if "payment" in f.entry_point_id.lower())
+    assert any(st.callee.endswith("InvoiceService.issue") for st in cbv_flow.steps)

@@ -2,29 +2,39 @@
 
 ## 1. Synchronous Execution Flows
 
-### Flow: CLI `init` (`[Init]`)
-- **Entry Point:** `cli:init` (`src/arch_lens/adapters/cli.py`)
-- **Touched Files (3):** `adapters/cli.py`, `arch_lens/config.py`, `generators/templates.py`
+> **Diagram Legend:** Solid arrow (`->>`) = verified AST call · Dotted arrow (`-->>`) = DI interface dispatch (`[IMPLEMENTED_BY]`) or unresolved dynamic call (`⚠️ [DYNAMIC / UNRESOLVED]`).
+
+### Flow Summary (Read in 10 Seconds)
+
+- **CLI `init`** `[Init]`: `init` → `render_default_config_yaml` → `render_claude_md_template`
+- **CLI `sync`** `[Sync]`: `sync` → `AnalysisPipeline.sync` → `load_config` → `ProjectScanner.scan` → `CodeParser.parse_all` → `ArchitectureGraphAnalyzer.analyze` → `render_system_map` → `render_domain_tree` → `render_flows_and_deps`
+- **CLI `export`** `[Export]`: `export` → `AnalysisPipeline.load_or_sync` → `export_llms_context` → `load_config` → `ProjectScanner.scan` → `CodeParser.parse_all` → `ArchitectureGraphAnalyzer.analyze` → `render_system_map` → `render_domain_tree`
+- **CLI `serve`** `[Serve]`: `serve` → `run_stdio_server` → `configure_stderr_logging`
+- **MCP_TOOL mcp://get_system_overview** `[McpServer]`: `get_system_overview` → `render_system_map` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
+- **MCP_TOOL mcp://get_domain_tree** `[McpServer]`: `get_domain_tree` → `render_domain_tree` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
+- **MCP_TOOL mcp://get_file_impact** `[McpServer]`: `get_file_impact` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
+- **MCP_TOOL mcp://get_execution_flows** `[McpServer]`: `get_execution_flows` → `format_linear_flow_path` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
+- **MCP_TOOL mcp://get_feature_slice** `[McpServer]`: `get_feature_slice` → `extract_feature_slice` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
+
+### Detail: CLI `init` (`Init`)
+- **Path:** `init` → `render_default_config_yaml` → `render_claude_md_template`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/cli.py
     participant P1 as generators/templates.py
-    participant P2 as arch_lens/config.py
-    P0->>P1: render_default_config_yaml() [VERIFIED]
-    P0->>P2: load_config() [VERIFIED]
-    P0->>P1: render_claude_md_template() [VERIFIED]
+    P0->>P1: render_default_config_yaml()
+    P0->>P1: render_claude_md_template()
 ```
 
-### Flow: CLI `sync` (`[Sync]`)
-- **Entry Point:** `cli:sync` (`src/arch_lens/adapters/cli.py`)
-- **Touched Files (17):** `adapters/cli.py`, `arch_lens/config.py`, `core/graph.py`, `languages/base.py`, `languages/java.py`, `languages/python.py`, `languages/typescript.py`, `core/models.py` ...
+### Detail: CLI `sync` (`Sync`)
+- **Path:** `sync` → `AnalysisPipeline.sync` → `load_config` → `ProjectScanner.scan` → `CodeParser.parse_all` → `ArchitectureGraphAnalyzer.analyze` → `render_system_map` → `render_domain_tree` → `render_flows_and_deps`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/cli.py
-    participant P1 as arch_lens/config.py
-    participant P2 as core/pipeline.py
+    participant P1 as core/pipeline.py
+    participant P2 as arch_lens/config.py
     participant P3 as core/scanner.py
     participant P4 as core/parser.py
     participant P5 as core/graph.py
@@ -32,38 +42,36 @@ sequenceDiagram
     participant P7 as generators/domain_tree.py
     participant P8 as generators/flows_and_deps.py
     participant P9 as generators/guardrails.py
-    participant P10 as generators/exporter.py
-    participant P11 as core/models.py
-    P0->>P1: load_config() [VERIFIED]
-    P0->>P2: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P2: AnalysisPipeline.sync() [VERIFIED]
-    P2->>P1: load_config() [VERIFIED]
-    P2->>P3: ProjectScanner.__init__() [VERIFIED]
-    P2->>P3: ProjectScanner.scan() [VERIFIED]
-    P2->>P4: CodeParser.__init__() [VERIFIED]
-    P2->>P4: CodeParser.parse_all() [VERIFIED]
-    P2->>P5: ArchitectureGraphAnalyzer.__init__() [VERIFIED]
-    P2->>P5: ArchitectureGraphAnalyzer.analyze() [VERIFIED]
-    P2->>P6: render_system_map() [VERIFIED]
-    P2->>P7: render_domain_tree() [VERIFIED]
-    P2->>P8: render_flows_and_deps() [VERIFIED]
-    P2->>P9: render_guardrails() [VERIFIED]
-    P2->>P10: estimate_tokens() [VERIFIED]
-    P5->>P11: ProjectMetadata() [VERIFIED]
-    P5->>P11: DependencyGraphData() [VERIFIED]
-    P5->>P11: ArchitectureDocument() [VERIFIED]
+    participant P10 as generators/manual_blocks.py
+    participant P11 as languages/python.py
+    participant P12 as languages/java.py
+    participant P13 as languages/typescript.py
+    participant P14 as languages/base.py
+    P0->>P1: AnalysisPipeline.sync()
+    P1->>P2: load_config()
+    P1->>P3: ProjectScanner.scan()
+    P1->>P4: CodeParser.parse_all()
+    P1->>P5: ArchitectureGraphAnalyzer.analyze()
+    P1->>P6: render_system_map()
+    P1->>P7: render_domain_tree()
+    P1->>P8: render_flows_and_deps()
+    P1->>P9: render_guardrails()
+    P9->>P10: render_manual_section()
+    P4->>P11: PythonExtractor.__init__()
+    P4->>P12: JavaExtractor.__init__()
+    P4->>P13: TypeScriptExtractor.__init__()
+    P4->>P14: BaseLanguageExtractor.extract()
 ```
 
-### Flow: CLI `export` (`[Export]`)
-- **Entry Point:** `cli:export` (`src/arch_lens/adapters/cli.py`)
-- **Touched Files (13):** `adapters/cli.py`, `arch_lens/config.py`, `core/graph.py`, `core/models.py`, `core/parser.py`, `core/pipeline.py`, `core/scanner.py`, `generators/domain_tree.py` ...
+### Detail: CLI `export` (`Export`)
+- **Path:** `export` → `AnalysisPipeline.load_or_sync` → `export_llms_context` → `load_config` → `ProjectScanner.scan` → `CodeParser.parse_all` → `ArchitectureGraphAnalyzer.analyze` → `render_system_map` → `render_domain_tree`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/cli.py
-    participant P1 as arch_lens/config.py
-    participant P2 as core/pipeline.py
-    participant P3 as generators/exporter.py
+    participant P1 as core/pipeline.py
+    participant P2 as generators/exporter.py
+    participant P3 as arch_lens/config.py
     participant P4 as core/scanner.py
     participant P5 as core/parser.py
     participant P6 as core/graph.py
@@ -71,241 +79,107 @@ sequenceDiagram
     participant P8 as generators/domain_tree.py
     participant P9 as generators/flows_and_deps.py
     participant P10 as generators/guardrails.py
-    P0->>P1: load_config() [VERIFIED]
-    P0->>P2: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P2: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P0->>P3: export_llms_context() [VERIFIED]
-    P0->>P3: estimate_tokens() [VERIFIED]
-    P2->>P1: load_config() [VERIFIED]
-    P2->>P4: ProjectScanner.__init__() [VERIFIED]
-    P2->>P4: ProjectScanner.scan() [VERIFIED]
-    P2->>P4: ProjectScanner.__init__() [VERIFIED]
-    P2->>P4: ProjectScanner.scan() [VERIFIED]
-    P2->>P5: CodeParser.__init__() [VERIFIED]
-    P2->>P5: CodeParser.parse_all() [VERIFIED]
-    P2->>P6: ArchitectureGraphAnalyzer.__init__() [VERIFIED]
-    P2->>P6: ArchitectureGraphAnalyzer.analyze() [VERIFIED]
-    P2->>P7: render_system_map() [VERIFIED]
-    P2->>P8: render_domain_tree() [VERIFIED]
-    P2->>P9: render_flows_and_deps() [VERIFIED]
-    P2->>P10: render_guardrails() [VERIFIED]
+    participant P11 as generators/manual_blocks.py
+    P0->>P1: AnalysisPipeline.load_or_sync()
+    P0->>P2: export_llms_context()
+    P1->>P3: load_config()
+    P1->>P4: ProjectScanner.scan()
+    P1->>P5: CodeParser.parse_all()
+    P1->>P6: ArchitectureGraphAnalyzer.analyze()
+    P1->>P7: render_system_map()
+    P1->>P8: render_domain_tree()
+    P1->>P9: render_flows_and_deps()
+    P1->>P10: render_guardrails()
+    P10->>P11: render_manual_section()
 ```
 
-### Flow: CLI `serve` (`[Serve]`)
-- **Entry Point:** `cli:serve` (`src/arch_lens/adapters/cli.py`)
-- **Touched Files (3):** `adapters/cli.py`, `adapters/mcp_server.py`, `arch_lens/logging_config.py`
+### Detail: CLI `serve` (`Serve`)
+- **Path:** `serve` → `run_stdio_server` → `configure_stderr_logging`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/cli.py
     participant P1 as adapters/mcp_server.py
     participant P2 as arch_lens/logging_config.py
-    P0->>P1: run_stdio_server() [VERIFIED]
-    P1->>P2: configure_stderr_logging() [VERIFIED]
-    P1->>P2: configure_stderr_logging() [VERIFIED]
+    P0->>P1: run_stdio_server()
+    P1->>P2: configure_stderr_logging()
 ```
 
-### Flow: MCP_TOOL mcp://get_system_overview (`[McpServer]`)
-- **Entry Point:** `mcp:get_system_overview` (`src/arch_lens/adapters/mcp_server.py`)
-- **Touched Files (5):** `adapters/mcp_server.py`, `arch_lens/config.py`, `core/pipeline.py`, `core/scanner.py`, `generators/system_map.py`
+### Detail: MCP_TOOL mcp://get_system_overview (`McpServer`)
+- **Path:** `get_system_overview` → `render_system_map` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/mcp_server.py
     participant P1 as generators/system_map.py
-    participant P2 as arch_lens/config.py
-    participant P3 as core/pipeline.py
+    participant P2 as core/pipeline.py
+    participant P3 as arch_lens/config.py
     participant P4 as core/scanner.py
-    P0->>P1: render_system_map() [VERIFIED]
-    P0->>P2: load_config() [VERIFIED]
-    P0->>P3: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P3: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P3->>P2: load_config() [VERIFIED]
-    P3->>P4: ProjectScanner.__init__() [VERIFIED]
-    P3->>P4: ProjectScanner.scan() [VERIFIED]
+    P0->>P1: render_system_map()
+    P0->>P2: AnalysisPipeline.load_or_sync()
+    P2->>P3: load_config()
+    P2->>P4: ProjectScanner.scan()
 ```
 
-### Flow: MCP_TOOL mcp://get_domain_tree (`[McpServer]`)
-- **Entry Point:** `mcp:get_domain_tree` (`src/arch_lens/adapters/mcp_server.py`)
-- **Touched Files (5):** `adapters/mcp_server.py`, `arch_lens/config.py`, `core/pipeline.py`, `core/scanner.py`, `generators/domain_tree.py`
+### Detail: MCP_TOOL mcp://get_domain_tree (`McpServer`)
+- **Path:** `get_domain_tree` → `render_domain_tree` → `AnalysisPipeline.load_or_sync` → `load_config` → `ProjectScanner.scan`
 
 ```mermaid
 sequenceDiagram
     participant P0 as adapters/mcp_server.py
     participant P1 as generators/domain_tree.py
-    participant P2 as arch_lens/config.py
-    participant P3 as core/pipeline.py
+    participant P2 as core/pipeline.py
+    participant P3 as arch_lens/config.py
     participant P4 as core/scanner.py
-    P0->>P1: render_domain_tree() [VERIFIED]
-    P0->>P2: load_config() [VERIFIED]
-    P0->>P3: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P3: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P3->>P2: load_config() [VERIFIED]
-    P3->>P4: ProjectScanner.__init__() [VERIFIED]
-    P3->>P4: ProjectScanner.scan() [VERIFIED]
-```
-
-### Flow: MCP_TOOL mcp://get_file_impact (`[McpServer]`)
-- **Entry Point:** `mcp:get_file_impact` (`src/arch_lens/adapters/mcp_server.py`)
-- **Touched Files (4):** `adapters/mcp_server.py`, `arch_lens/config.py`, `core/pipeline.py`, `core/scanner.py`
-
-```mermaid
-sequenceDiagram
-    participant P0 as adapters/mcp_server.py
-    participant P1 as arch_lens/config.py
-    participant P2 as core/pipeline.py
-    participant P3 as core/scanner.py
-    P0->>P1: load_config() [VERIFIED]
-    P0->>P2: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P2: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P2->>P1: load_config() [VERIFIED]
-    P2->>P3: ProjectScanner.__init__() [VERIFIED]
-    P2->>P3: ProjectScanner.scan() [VERIFIED]
-```
-
-### Flow: MCP_TOOL mcp://get_execution_flows (`[McpServer]`)
-- **Entry Point:** `mcp:get_execution_flows` (`src/arch_lens/adapters/mcp_server.py`)
-- **Touched Files (4):** `adapters/mcp_server.py`, `arch_lens/config.py`, `core/pipeline.py`, `core/scanner.py`
-
-```mermaid
-sequenceDiagram
-    participant P0 as adapters/mcp_server.py
-    participant P1 as arch_lens/config.py
-    participant P2 as core/pipeline.py
-    participant P3 as core/scanner.py
-    P0->>P1: load_config() [VERIFIED]
-    P0->>P2: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P2: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P2->>P1: load_config() [VERIFIED]
-    P2->>P3: ProjectScanner.__init__() [VERIFIED]
-    P2->>P3: ProjectScanner.scan() [VERIFIED]
-```
-
-### Flow: MCP_TOOL mcp://get_feature_slice (`[McpServer]`)
-- **Entry Point:** `mcp:get_feature_slice` (`src/arch_lens/adapters/mcp_server.py`)
-- **Touched Files (6):** `adapters/mcp_server.py`, `arch_lens/config.py`, `core/graph.py`, `core/models.py`, `core/pipeline.py`, `core/scanner.py`
-
-```mermaid
-sequenceDiagram
-    participant P0 as adapters/mcp_server.py
-    participant P1 as core/graph.py
-    participant P2 as arch_lens/config.py
-    participant P3 as core/pipeline.py
-    participant P4 as core/models.py
-    participant P5 as core/scanner.py
-    P0->>P1: extract_feature_slice() [VERIFIED]
-    P0->>P2: load_config() [VERIFIED]
-    P0->>P3: AnalysisPipeline.__init__() [VERIFIED]
-    P0->>P3: AnalysisPipeline.load_or_sync() [VERIFIED]
-    P1->>P4: FeatureSlice() [VERIFIED]
-    P3->>P2: load_config() [VERIFIED]
-    P3->>P5: ProjectScanner.__init__() [VERIFIED]
-    P3->>P5: ProjectScanner.scan() [VERIFIED]
+    P0->>P1: render_domain_tree()
+    P0->>P2: AnalysisPipeline.load_or_sync()
+    P2->>P3: load_config()
+    P2->>P4: ProjectScanner.scan()
 ```
 
 ## 2. Concurrent & Async Flows
 
 _No background workers, async brokers, or thread pools detected._
 
-### Concurrency Hotspots (Shared Resource Contention)
-
-✅ _No high-contention shared resource race hotspots detected._
+✅ _No concurrent shared-resource contention hotspots detected._
 
 ## 3. Cross-Domain Overlap & Impact Matrix
 
-### Cross-Domain Overlap Matrix
+### Multi-Domain Overlap Warnings (`⚠️`)
 
-| File | Ownership | Universal Role | Touching Domains | Risk |
-| :--- | :--- | :--- | :--- | :--- |
-| `src/arch_lens/adapters/mcp_server.py` | ⚠️ `MULTI_DOMAIN` | `[INGRESS]` | `McpServer`, `Serve` | 🔴 HIGH |
-| `src/arch_lens/logging_config.py` | ⚠️ `MULTI_DOMAIN` | `[CORE / USE-CASE]` | `McpServer`, `Serve` | 🔴 HIGH |
-| `src/arch_lens/config.py` | `SHARED` | `[ENTITY / MODEL]` | `Export`, `Init`, `McpServer`, `Serve`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/models.py` | `SHARED` | `[ENTITY / MODEL]` | `Export`, `McpServer`, `Serve`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/__init__.py` | `SHARED` | `[UNKNOWN]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/languages/base.py` | `SHARED` | `[PORT / CONTRACT]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/languages/java.py` | `SHARED` | `[EGRESS / INFRA]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/languages/python.py` | `SHARED` | `[EGRESS / INFRA]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/languages/typescript.py` | `SHARED` | `[EGRESS / INFRA]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/core/scanner.py` | `SHARED` | `[EGRESS / INFRA]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/generators/manual_blocks.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Sync` | 🔴 HIGH |
-| `src/arch_lens/adapters/cli.py` | `SHARED` | `[INGRESS]` | `Export`, `Init`, `Serve`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/core/graph.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Serve`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/core/pipeline.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Serve`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/generators/domain_tree.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Serve`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/generators/system_map.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Serve`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/core/parser.py` | `SHARED` | `[EGRESS / INFRA]` | `Export`, `McpServer`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/generators/exporter.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/generators/flows_and_deps.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Sync` | 🟡 MEDIUM |
-| `src/arch_lens/generators/guardrails.py` | `SHARED` | `[CORE / USE-CASE]` | `Export`, `McpServer`, `Sync` | 🟡 MEDIUM |
+| File | Role | Overlapping Domains | Risk |
+| :--- | :--- | :--- | :--- |
+| `src/arch_lens/logging_config.py` | `Logic` | `McpServer`, `Serve` | 🔴 HIGH |
+| `src/arch_lens/adapters/mcp_server.py` | `Entry` | `McpServer`, `Serve` | 🟡 MEDIUM |
 
-### Circular Dependencies (`simple_cycles`)
+### Circular Dependencies
 
 ✅ _No circular module dependencies detected._
 
-### File Impact Matrix
+### Impact Matrix (Top Blast-Radius Files)
 
-| File | Universal Role | Domains | Risk | Dependents (Direct / Indirect) | Rationale |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| `src/arch_lens/core/models.py` | `[ENTITY / MODEL]` | `SHARED` | 🔴 HIGH | **15** / 2 | 17 dependent(s) (15 direct, 2 indirect); shared cross-cutting module |
-| `src/arch_lens/config.py` | `[ENTITY / MODEL]` | `SHARED` | 🔴 HIGH | **11** / 1 | 12 dependent(s) (11 direct, 1 indirect); shared cross-cutting module |
-| `src/arch_lens/core/languages/base.py` | `[PORT / CONTRACT]` | `SHARED` | 🔴 HIGH | **4** / 4 | 8 dependent(s) (4 direct, 4 indirect); shared cross-cutting module |
-| `src/arch_lens/core/scanner.py` | `[EGRESS / INFRA]` | `SHARED` | 🔴 HIGH | **3** / 3 | 6 dependent(s) (3 direct, 3 indirect); shared cross-cutting module |
-| `src/arch_lens/__init__.py` | `[UNKNOWN]` | `SHARED` | 🔴 HIGH | **2** / 3 | 5 dependent(s) (2 direct, 3 indirect); shared cross-cutting module |
-| `src/arch_lens/core/languages/java.py` | `[EGRESS / INFRA]` | `SHARED` | 🔴 HIGH | **1** / 4 | 5 dependent(s) (1 direct, 4 indirect); shared cross-cutting module |
-| `src/arch_lens/core/languages/python.py` | `[EGRESS / INFRA]` | `SHARED` | 🔴 HIGH | **1** / 4 | 5 dependent(s) (1 direct, 4 indirect); shared cross-cutting module |
-| `src/arch_lens/core/languages/typescript.py` | `[EGRESS / INFRA]` | `SHARED` | 🔴 HIGH | **1** / 4 | 5 dependent(s) (1 direct, 4 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/manual_blocks.py` | `[CORE / USE-CASE]` | `SHARED` | 🔴 HIGH | **1** / 4 | 5 dependent(s) (1 direct, 4 indirect); shared cross-cutting module |
-| `src/arch_lens/logging_config.py` | `[CORE / USE-CASE]` | `⚠️ McpServer, Serve` | 🔴 HIGH | **2** / 1 | 3 dependent(s) (2 direct, 1 indirect); multi-domain overlap [McpServer, Serve] |
-| `src/arch_lens/adapters/mcp_server.py` | `[INGRESS]` | `⚠️ McpServer, Serve` | 🔴 HIGH | **1** / 1 | 2 dependent(s) (1 direct, 1 indirect); multi-domain overlap [McpServer, Serve] |
-| `src/arch_lens/core/graph.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **2** / 2 | 4 dependent(s) (2 direct, 2 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/domain_tree.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **2** / 2 | 4 dependent(s) (2 direct, 2 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/exporter.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **2** / 2 | 4 dependent(s) (2 direct, 2 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/system_map.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **2** / 2 | 4 dependent(s) (2 direct, 2 indirect); shared cross-cutting module |
-| `src/arch_lens/core/parser.py` | `[EGRESS / INFRA]` | `SHARED` | 🟡 MEDIUM | **1** / 3 | 4 dependent(s) (1 direct, 3 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/guardrails.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **1** / 3 | 4 dependent(s) (1 direct, 3 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/flows_and_deps.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **1** / 3 | 4 dependent(s) (1 direct, 3 indirect); shared cross-cutting module |
-| `src/arch_lens/core/pipeline.py` | `[CORE / USE-CASE]` | `SHARED` | 🟡 MEDIUM | **2** / 1 | 3 dependent(s) (2 direct, 1 indirect); shared cross-cutting module |
-| `src/arch_lens/generators/templates.py` | `[CORE / USE-CASE]` | `Init` | 🟡 MEDIUM | **1** / 1 | 2 dependent(s) (1 direct, 1 indirect) |
-| `src/arch_lens/adapters/cli.py` | `[INGRESS]` | `SHARED` | 🟡 MEDIUM | **1** / 0 | 1 dependent(s) (1 direct, 0 indirect); shared cross-cutting module |
-| `src/arch_lens/__main__.py` | `[INGRESS]` | `UNASSIGNED` | 🟢 LOW | **0** / 0 | 0 dependent(s) (0 direct, 0 indirect) |
-| `src/arch_lens/adapters/__init__.py` | `[UNKNOWN]` | `UNASSIGNED` | 🟢 LOW | **0** / 0 | 0 dependent(s) (0 direct, 0 indirect) |
-| `src/arch_lens/core/__init__.py` | `[UNKNOWN]` | `UNASSIGNED` | 🟢 LOW | **0** / 0 | 0 dependent(s) (0 direct, 0 indirect) |
-| `src/arch_lens/core/languages/__init__.py` | `[UNKNOWN]` | `UNASSIGNED` | 🟢 LOW | **0** / 0 | 0 dependent(s) (0 direct, 0 indirect) |
+| File | Role | Risk | Dependents (Direct / Indirect) | Why |
+| :--- | :--- | :--- | :---: | :--- |
+| `src/arch_lens/core/models.py` | `Data` | 🔴 HIGH | **15** / 2 | shared core |
+| `src/arch_lens/config.py` | `Data` | 🔴 HIGH | **11** / 1 | shared core |
+| `src/arch_lens/core/languages/base.py` | `Interface` | 🔴 HIGH | **4** / 5 | shared core |
+| `src/arch_lens/generators/system_map.py` | `Logic` | 🔴 HIGH | **5** / 2 | shared core |
+| `src/arch_lens/core/scanner.py` | `Infra` | 🔴 HIGH | **3** / 3 | shared core |
+| `src/arch_lens/core/languages/python.py` | `Infra` | 🔴 HIGH | **2** / 4 | shared core |
+| `src/arch_lens/logging_config.py` | `Logic` | 🔴 HIGH | **2** / 1 | ⚠️ overlap: McpServer, Serve |
+| `src/arch_lens/__init__.py` | `Helper` | 🟡 MEDIUM | **2** / 3 | shared core |
+| `src/arch_lens/core/languages/java.py` | `Infra` | 🟡 MEDIUM | **1** / 4 | shared core |
+| `src/arch_lens/core/languages/typescript.py` | `Infra` | 🟡 MEDIUM | **1** / 4 | shared core |
+| `src/arch_lens/generators/manual_blocks.py` | `Logic` | 🟡 MEDIUM | **1** / 4 | shared core |
+| `src/arch_lens/core/graph.py` | `Logic` | 🟡 MEDIUM | **2** / 2 | shared core |
+| `src/arch_lens/generators/domain_tree.py` | `Logic` | 🟡 MEDIUM | **2** / 2 | shared core |
+| `src/arch_lens/generators/exporter.py` | `Logic` | 🟡 MEDIUM | **2** / 2 | shared core |
+| `src/arch_lens/generators/flows_and_deps.py` | `Logic` | 🟡 MEDIUM | **2** / 2 | shared core |
+| `src/arch_lens/core/parser.py` | `Infra` | 🟡 MEDIUM | **1** / 3 | shared core |
+| `src/arch_lens/generators/guardrails.py` | `Logic` | 🟡 MEDIUM | **1** / 3 | shared core |
+| `src/arch_lens/core/pipeline.py` | `Logic` | 🟡 MEDIUM | **2** / 1 | shared core |
+| `src/arch_lens/adapters/mcp_server.py` | `Entry` | 🟡 MEDIUM | **1** / 1 | ⚠️ overlap: McpServer, Serve |
+| `src/arch_lens/generators/templates.py` | `Logic` | 🟡 MEDIUM | **1** / 1 | Init |
+| `src/arch_lens/adapters/cli.py` | `Entry` | 🟡 MEDIUM | **1** / 0 | shared core |
 
-_Showing top 25 of 26 files by risk. Query `get_file_impact(file_path)` or `.ai-context/architecture.json` for full records._
-
-### Core Module Dependency Graph
-
-```mermaid
-flowchart LR
-    M_src_arch_lens___main___py["arch_lens/__main__.py"] --> M_src_arch_lens_adapters_cli_py["adapters/cli.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens___init___py["arch_lens/__init__.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_config_py["arch_lens/config.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_core_pipeline_py["core/pipeline.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_generators_exporter_py["generators/exporter.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_generators_templates_py["generators/templates.py"]
-    M_src_arch_lens_adapters_cli_py["adapters/cli.py"] --> M_src_arch_lens_logging_config_py["arch_lens/logging_config.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_config_py["arch_lens/config.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_core_graph_py["core/graph.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_core_pipeline_py["core/pipeline.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_generators_domain_tree_py["generators/domain_tree.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_generators_system_map_py["generators/system_map.py"]
-    M_src_arch_lens_adapters_mcp_server_py["adapters/mcp_server.py"] --> M_src_arch_lens_logging_config_py["arch_lens/logging_config.py"]
-    M_src_arch_lens_config_py["arch_lens/config.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_graph_py["core/graph.py"] --> M_src_arch_lens___init___py["arch_lens/__init__.py"]
-    M_src_arch_lens_core_graph_py["core/graph.py"] --> M_src_arch_lens_config_py["arch_lens/config.py"]
-    M_src_arch_lens_core_graph_py["core/graph.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_graph_py["core/graph.py"] --> M_src_arch_lens_core_scanner_py["core/scanner.py"]
-    M_src_arch_lens_core_languages_base_py["languages/base.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_languages_java_py["languages/java.py"] --> M_src_arch_lens_core_languages_base_py["languages/base.py"]
-    M_src_arch_lens_core_languages_java_py["languages/java.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_languages_python_py["languages/python.py"] --> M_src_arch_lens_core_languages_base_py["languages/base.py"]
-    M_src_arch_lens_core_languages_python_py["languages/python.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_languages_typescript_py["languages/typescript.py"] --> M_src_arch_lens_core_languages_base_py["languages/base.py"]
-    M_src_arch_lens_core_languages_typescript_py["languages/typescript.py"] --> M_src_arch_lens_core_models_py["core/models.py"]
-    M_src_arch_lens_core_parser_py["core/parser.py"] --> M_src_arch_lens_config_py["arch_lens/config.py"]
-    M_src_arch_lens_core_parser_py["core/parser.py"] --> M_src_arch_lens_core_languages_base_py["languages/base.py"]
-```
+_Showing 21 of 26 files (query `get_file_impact(file_path)` for any specific file)._

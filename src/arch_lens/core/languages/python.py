@@ -106,6 +106,37 @@ _MODEL_BASES: frozenset[str] = frozenset(
     }
 )
 _ORM_BASES: frozenset[str] = frozenset({"DeclarativeBase", "Base", "SQLModel", "Model", "Document"})
+_CBV_VIEW_BASES: frozenset[str] = frozenset(
+    {
+        "APIView",
+        "GenericAPIView",
+        "ViewSet",
+        "GenericViewSet",
+        "ModelViewSet",
+        "ReadOnlyModelViewSet",
+        "View",
+        "TemplateView",
+        "ListView",
+        "DetailView",
+        "CreateView",
+        "UpdateView",
+        "DeleteView",
+        "MethodView",
+    }
+)
+_CBV_ACTION_TO_HTTP: dict[str, str] = {
+    "get": "GET",
+    "post": "POST",
+    "put": "PUT",
+    "patch": "PATCH",
+    "delete": "DELETE",
+    "list": "GET",
+    "retrieve": "GET",
+    "create": "POST",
+    "update": "PUT",
+    "partial_update": "PATCH",
+    "destroy": "DELETE",
+}
 
 _SQL_WRITE_RE = re.compile(
     r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+[`\"']?([a-zA-Z_][a-zA-Z0-9_]*)",
@@ -129,6 +160,7 @@ class _ExtractionContext:
     resources: list[ResourceAccess] = field(default_factory=list)
     mutable_globals: set[str] = field(default_factory=set)
     imported_roots: set[str] = field(default_factory=set)
+    router_prefixes: dict[str, str] = field(default_factory=dict)
 
 
 def derive_python_module_name(rel_path: str) -> str:
@@ -294,6 +326,13 @@ class PythonExtractor(BaseLanguageExtractor):
                             enclosing_symbol=f"{ctx.module_name}.<module>",
                             ctx=ctx,
                         )
+                        fn_leaf = _node_text(right.child_by_field_name("function")).split(".")[-1]
+                        if fn_leaf in {"APIRouter", "Blueprint", "Router"}:
+                            prefix = self._extract_kwarg_string(
+                                right, "prefix"
+                            ) or self._extract_kwarg_string(right, "url_prefix")
+                            if prefix:
+                                ctx.router_prefixes[name] = prefix.rstrip("/")
 
     def _walk_top_level(self, root: Node, ctx: _ExtractionContext) -> None:
         module_scope = f"{ctx.module_name}.<module>"
@@ -577,6 +616,8 @@ class PythonExtractor(BaseLanguageExtractor):
         ctx.symbols.append(sig)
 
         self._detect_decorator_entrypoints_and_concurrency(decorators, sig, ctx)
+        if parent_class is not None:
+            self._detect_cbv_entrypoint(parent_class, sig, ctx)
         if body is not None:
             self._scan_statements_for_calls(body, qname, local_attr_types, ctx)
             sig.attribute_types.update(local_attr_types)
@@ -602,6 +643,10 @@ class PythonExtractor(BaseLanguageExtractor):
             ptype_raw = ""
             if child.type == "identifier":
                 pname = raw
+            elif child.type == "default_parameter":
+                first_id = next((c for c in child.named_children if c.type == "identifier"), None)
+                if first_id is not None:
+                    pname = _node_text(first_id)
             elif child.type in {"typed_parameter", "typed_default_parameter"}:
                 first_id = next((c for c in child.named_children if c.type == "identifier"), None)
                 t_node = child.child_by_field_name("type")
@@ -617,7 +662,10 @@ class PythonExtractor(BaseLanguageExtractor):
 
             dep_match = re.search(r"\bDepends\(\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\)", raw)
             if dep_match:
-                di_calls.append((dep_match.group(1), child.start_point[0] + 1))
+                dep_fn = dep_match.group(1)
+                di_calls.append((dep_fn, child.start_point[0] + 1))
+                if pname and pname not in param_types:
+                    param_types[pname] = f"@return_of:{dep_fn}"
 
         return formatted, param_types, di_calls
 
@@ -687,12 +735,15 @@ class PythonExtractor(BaseLanguageExtractor):
 
             # 1. HTTP Routes (@app.get("/orders"), @router.post("/pay"), @bp.route("/x"))
             if leaf in _HTTP_METHODS:
-                route_path = first_str_arg or f"/{sig.name}"
+                raw_route = first_str_arg if first_str_arg is not None else f"/{sig.name}"
+                prefix = ctx.router_prefixes.get(parts[0], "") if parts else ""
+                route_path = self._join_route_prefix(prefix, raw_route)
                 method = leaf.upper()
                 fw = self._infer_http_framework(ctx)
+                ep_id = self._unique_http_ep_id(method, route_path, sig.name, ctx)
                 ctx.entry_points.append(
                     EntryPoint(
-                        id=f"http:{method}:{route_path}",
+                        id=ep_id,
                         kind=EntryPointKind.HTTP_ROUTE,
                         name=sig.name,
                         qualified_name=sig.qualified_name,
@@ -705,13 +756,20 @@ class PythonExtractor(BaseLanguageExtractor):
                 )
                 continue
 
-            if leaf in {"route", "api_route"}:
-                route_path = first_str_arg or f"/{sig.name}"
-                method = self._extract_methods_kwarg(call_node) or "GET"
-                fw = self._infer_http_framework(ctx)
+            if leaf in {"route", "api_route", "api_view"}:
+                raw_route = first_str_arg if first_str_arg is not None else f"/{sig.name}"
+                prefix = ctx.router_prefixes.get(parts[0], "") if parts else ""
+                route_path = self._join_route_prefix(prefix, raw_route)
+                method = (
+                    self._extract_methods_kwarg(call_node)
+                    or (self._extract_first_list_string(call_node) if leaf == "api_view" else None)
+                    or "GET"
+                )
+                fw = "django" if leaf == "api_view" else self._infer_http_framework(ctx)
+                ep_id = self._unique_http_ep_id(method, route_path, sig.name, ctx)
                 ctx.entry_points.append(
                     EntryPoint(
-                        id=f"http:{method}:{route_path}",
+                        id=ep_id,
                         kind=EntryPointKind.HTTP_ROUTE,
                         name=sig.name,
                         qualified_name=sig.qualified_name,
@@ -925,6 +983,8 @@ class PythonExtractor(BaseLanguageExtractor):
                     ctor_short = ctor_text.split(".")[-1]
                     if ctor_short and ctor_short[0].isupper():
                         local_attr_types.setdefault(lhs_var, ctor_short)
+                    elif ctor_text and not ctor_short.startswith("_") and "(" not in ctor_text:
+                        local_attr_types.setdefault(lhs_var, f"@return_of:{ctor_text}")
                     self._check_lock_assignment(lhs_var, right, enclosing_symbol, ctx)
 
             if current.type == "call":
@@ -1339,19 +1399,22 @@ class PythonExtractor(BaseLanguageExtractor):
             )
             return
 
-        # 4. Mutable module-level global state
-        if receiver in ctx.mutable_globals:
-            mode = (
-                AccessMode.WRITE
-                if leaf
-                in {"append", "extend", "add", "update", "pop", "clear", "setdefault", "remove"}
-                else AccessMode.READ
-            )
+        # 4. Mutable module-level global state (only track actual mutations, not constant lookups)
+        if receiver in ctx.mutable_globals and leaf in {
+            "append",
+            "extend",
+            "add",
+            "update",
+            "pop",
+            "clear",
+            "setdefault",
+            "remove",
+        }:
             ctx.resources.append(
                 ResourceAccess(
                     resource_name=f"global:{receiver}",
                     resource_type="shared_state",
-                    access_mode=mode,
+                    access_mode=AccessMode.WRITE,
                     symbol=enclosing_symbol,
                     file_path=ctx.rel_path,
                     line=line,
@@ -1613,7 +1676,68 @@ class PythonExtractor(BaseLanguageExtractor):
 
     @staticmethod
     def _infer_http_framework(ctx: _ExtractionContext) -> str:
-        for fw in ("fastapi", "flask", "litestar", "starlette"):
+        for fw in ("fastapi", "flask", "django", "rest_framework", "litestar", "starlette"):
             if fw in ctx.imported_roots:
-                return fw
+                return "django" if fw == "rest_framework" else fw
         return "http"
+
+    @staticmethod
+    def _join_route_prefix(prefix: str, route: str) -> str:
+        if not prefix:
+            return route if route.startswith("/") else f"/{route}"
+        clean_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
+        clean_route = route.strip("/")
+        if not clean_route:
+            return clean_prefix
+        return f"{clean_prefix.rstrip('/')}/{clean_route}"
+
+    @staticmethod
+    def _unique_http_ep_id(
+        method: str, route_path: str, func_name: str, ctx: _ExtractionContext
+    ) -> str:
+        base_id = f"http:{method}:{route_path}"
+        existing_ids = {ep.id for ep in ctx.entry_points}
+        if base_id in existing_ids or route_path == "/":
+            return f"{base_id}#{func_name}"
+        return base_id
+
+    @staticmethod
+    def _extract_first_list_string(call_node: Node | None) -> str | None:
+        if call_node is None:
+            return None
+        args = call_node.child_by_field_name("arguments")
+        if args is None:
+            return None
+        match = re.search(r"['\"](GET|POST|PUT|PATCH|DELETE)['\"]", _node_text(args), re.IGNORECASE)
+        return match.group(1).upper() if match else None
+
+    def _detect_cbv_entrypoint(
+        self,
+        parent_class: SymbolSignature,
+        sig: SymbolSignature,
+        ctx: _ExtractionContext,
+    ) -> None:
+        base_shorts = {b.split(".")[-1].split("[")[0] for b in parent_class.bases}
+        if not (base_shorts & _CBV_VIEW_BASES):
+            return
+        http_method = _CBV_ACTION_TO_HTTP.get(sig.name)
+        if http_method is None:
+            return
+        cls_stem = re.sub(r"(APIView|ViewSet|View)$", "", parent_class.name) or parent_class.name
+        route_path = f"/{cls_stem.lower()}/{sig.name}"
+        ep_id = self._unique_http_ep_id(http_method, route_path, sig.name, ctx)
+        ctx.entry_points.append(
+            EntryPoint(
+                id=ep_id,
+                kind=EntryPointKind.HTTP_ROUTE,
+                name=f"{parent_class.name}.{sig.name}",
+                qualified_name=sig.qualified_name,
+                file_path=ctx.rel_path,
+                line=sig.line_start,
+                http_method=http_method,
+                route_path=route_path,
+                framework="django"
+                if "django" in ctx.imported_roots or "rest_framework" in ctx.imported_roots
+                else "http",
+            )
+        )

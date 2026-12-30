@@ -28,6 +28,7 @@ from arch_lens.core.models import (
 )
 from arch_lens.core.pipeline import AnalysisPipeline
 from arch_lens.generators.domain_tree import render_domain_tree
+from arch_lens.generators.flows_and_deps import format_linear_flow_path
 from arch_lens.generators.system_map import render_system_map
 from arch_lens.logging_config import configure_stderr_logging
 
@@ -299,15 +300,15 @@ def tool_get_execution_flows(
         lines.extend(
             [
                 f"## {fl.name} (`{fl.flow_type.value}`{dom_tag})",
-                f"- **Entry Point ID:** `{fl.entry_point_id}`",
-                f"- **Handler:** `{fl.entry_symbol}` (`{fl.entry_file}`)",
+                f"- **Path:** {format_linear_flow_path(fl)}",
+                f"- **Entry Point:** `{fl.entry_point_id}` (`{fl.entry_file}`)",
                 f"- **Touched Files ({len(fl.touched_files)}):** "
                 + (", ".join(f"`{p}`" for p in fl.touched_files) or "—"),
             ]
         )
         if fl.touched_resources:
             res_list = ", ".join(f"`{r}`" for r in fl.touched_resources)
-            lines.append(f"- **Touched Shared Resources:** {res_list}")
+            lines.append(f"- **Touched Resources:** {res_list}")
         lines.append("")
 
         if not fl.steps:
@@ -317,18 +318,19 @@ def tool_get_execution_flows(
             for st in fl.steps:
                 indent = "  " * max(st.depth - 1, 0)
                 if st.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED:
-                    tag = "⚠️ [DYNAMIC / UNRESOLVED]"
+                    tag = " ⚠️ [DYNAMIC / UNRESOLVED]"
                     loc = st.caller_file
                 elif st.via_di_edge:
-                    tag = "🔌 [VERIFIED | IMPLEMENTED_BY]"
+                    tag = " 🔌 [IMPLEMENTED_BY]"
                     loc = st.callee_file or st.caller_file
                 else:
-                    tag = "[VERIFIED]"
+                    tag = ""
                     loc = st.callee_file or st.caller_file
-                async_flag = " ⚡async-boundary" if st.is_async_boundary else ""
+                async_flag = " ⚡async" if st.is_async_boundary else ""
+                callee_short = ".".join(st.callee.split(".")[-2:])
                 lines.append(
-                    f"{indent}- `[d={st.depth}]` `{st.caller.split('.')[-1]}` → "
-                    f"`{st.callee}` (`{loc}`) {tag}{async_flag}"
+                    f"{indent}- `{st.caller.split('.')[-1]}` → "
+                    f"`{callee_short}` (`{loc}`){tag}{async_flag}"
                 )
         lines.append("")
 

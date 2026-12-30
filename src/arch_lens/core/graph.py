@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import fnmatch
+import math
 import re
 from collections import defaultdict, deque
 from typing import Literal
@@ -103,7 +104,29 @@ _ROUTE_STOP_SEGMENTS: frozenset[str] = frozenset(
 )
 
 _STOPPER_NAME_TOKENS: frozenset[str] = frozenset(
-    {"logging_config", "logger", "logging", "telemetry", "metrics", "tracing"}
+    {
+        "logging_config",
+        "logger",
+        "logging",
+        "telemetry",
+        "metrics",
+        "tracing",
+        "settings",
+        "constants",
+        "exceptions",
+        "errors",
+    }
+)
+
+_PLUMBING_CALL_NAMES: frozenset[str] = frozenset(
+    {
+        "configure_stderr_logging",
+        "get_logger",
+        "setup_logging",
+        "get_settings",
+        "load_config",
+        "estimate_tokens",
+    }
 )
 
 
@@ -114,11 +137,28 @@ def _canonicalize_cycle(cycle: list[str]) -> list[str]:
     return cycle[min_idx:] + cycle[:min_idx]
 
 
+def _singularize_token(word: str) -> str:
+    lower = word.lower()
+    if len(lower) <= 3:
+        return lower
+    if lower.endswith(("ss", "us", "is", "os", "ics")):
+        return lower
+    if lower.endswith("ies") and len(lower) > 4:
+        return lower[:-3] + "y"
+    if lower.endswith(("ches", "shes", "xes", "zes")):
+        return lower[:-2]
+    if lower.endswith("s"):
+        return lower[:-1]
+    return lower
+
+
 def _title_domain_name(raw: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", raw).strip()
     if not cleaned:
         return "Core"
-    return "".join(part.capitalize() for part in cleaned.split())
+    parts = cleaned.split()
+    parts[-1] = _singularize_token(parts[-1])
+    return "".join(part.capitalize() for part in parts)
 
 
 class _SymbolIndex:
@@ -162,6 +202,7 @@ class ArchitectureGraphAnalyzer:
         index = _SymbolIndex(sorted_modules)
 
         file_graph, dep_edges = self._resolve_imports_and_file_graph(sorted_modules, index)
+        self._resolve_deferred_return_types(sorted_modules, index)
         di_links = self._build_di_virtual_edges(sorted_modules, index)
         call_graph, unresolved_by_caller = self._build_call_graph(sorted_modules, index, di_links)
 
@@ -330,6 +371,56 @@ class ArchitectureGraphAnalyzer:
         anchor = pkg_parts[: max(len(pkg_parts) - up_count, 0)]
         suffix = [p for p in raw_module.split(".") if p]
         return ".".join([*anchor, *suffix])
+
+    def _resolve_deferred_return_types(
+        self, modules: list[ModuleInfo], index: _SymbolIndex
+    ) -> None:
+        """Resolve `@return_of:fn` hints from FastAPI Depends() and factory calls."""
+        from arch_lens.core.languages.python import _unwrap_type_annotation
+
+        for mod in modules:
+            bindings = index.file_internal_bindings.get(mod.file_path, {})
+            for sym in mod.symbols:
+                if not sym.attribute_types:
+                    continue
+                resolved_map: dict[str, str] = {}
+                for attr_name, raw_hint in sym.attribute_types.items():
+                    if not raw_hint.startswith("@return_of:"):
+                        resolved_map[attr_name] = raw_hint
+                        continue
+                    fn_expr = raw_hint.removeprefix("@return_of:")
+                    target_sig = self._lookup_function_signature(fn_expr, mod, bindings, index)
+                    if target_sig and target_sig.return_type:
+                        core_ret = _unwrap_type_annotation(target_sig.return_type)
+                        if core_ret:
+                            resolved_map[attr_name] = core_ret
+                sym.attribute_types = resolved_map
+
+    @staticmethod
+    def _lookup_function_signature(
+        fn_expr: str,
+        mod: ModuleInfo,
+        bindings: dict[str, str],
+        index: _SymbolIndex,
+    ) -> SymbolSignature | None:
+        if fn_expr in bindings:
+            sig = index.symbols_by_qname.get(bindings[fn_expr])
+            if sig is not None:
+                return sig
+        same_q = f"{mod.module_name}.{fn_expr}"
+        if same_q in index.symbols_by_qname:
+            return index.symbols_by_qname[same_q]
+        if "." in fn_expr:
+            prefix, leaf = fn_expr.rsplit(".", 1)
+            if prefix in bindings:
+                cand = f"{bindings[prefix]}.{leaf}"
+                if cand in index.symbols_by_qname:
+                    return index.symbols_by_qname[cand]
+        short = fn_expr.split(".")[-1]
+        cands = index.functions_by_short.get(short, [])
+        if len(cands) == 1:
+            return cands[0]
+        return None
 
     def _build_di_virtual_edges(
         self, modules: list[ModuleInfo], index: _SymbolIndex
@@ -811,6 +902,9 @@ class ArchitectureGraphAnalyzer:
             ]
             if segments:
                 return _title_domain_name(segments[0])
+            file_stem = ep.file_path.rsplit("/", 1)[-1].removesuffix(".py")
+            if file_stem not in {"main", "app", "api", "views", "routes", "router", "urls"}:
+                return _title_domain_name(file_stem)
 
         if ep.kind == EntryPointKind.CLI_COMMAND and ep.command_name:
             return _title_domain_name(ep.command_name)
@@ -963,6 +1057,15 @@ class ArchitectureGraphAnalyzer:
                         call_graph.successors(caller_sym),
                         key=lambda n: (call_graph.edges[caller_sym, n].get("line") or 0, n),
                     )
+                    classes_with_method_calls = {
+                        n.rsplit(".", 1)[0]
+                        for n in neighbors
+                        if "." in n and not n.endswith(".__init__")
+                    }
+                    has_substantive_calls = any(
+                        n.split(".")[-1] not in _PLUMBING_CALL_NAMES for n in neighbors
+                    )
+
                     for callee_sym in neighbors:
                         edge_key = (caller_sym, callee_sym)
                         if edge_key in seen_edges:
@@ -971,52 +1074,72 @@ class ArchitectureGraphAnalyzer:
 
                         edata = call_graph.edges[caller_sym, callee_sym]
                         callee_file = edata.get("callee_file")
+                        callee_sig = index.symbols_by_qname.get(callee_sym)
                         callee_role = (
                             index.module_by_file[callee_file].universal_role
                             if callee_file and callee_file in index.module_by_file
                             else UniversalRole.UNKNOWN
-                        )
-                        callee_prims = primitives_by_symbol.get(callee_sym, [])
-                        is_async_b = bool(
-                            callee_prims
-                            and any(
-                                p.kind
-                                in {
-                                    ConcurrencyKind.BACKGROUND_TASK,
-                                    ConcurrencyKind.EVENT_PRODUCER,
-                                    ConcurrencyKind.THREAD_SPAWN,
-                                    ConcurrencyKind.ASYNC_SPAWN,
-                                }
-                                for p in callee_prims
-                            )
-                        )
-
-                        steps.append(
-                            FlowStep(
-                                depth=depth,
-                                caller=caller_sym,
-                                callee=callee_sym,
-                                caller_file=caller_file,
-                                callee_file=callee_file,
-                                callee_role=callee_role,
-                                resolution_status=edata.get(
-                                    "resolution_status", ResolutionStatus.VERIFIED
-                                ),
-                                via_di_edge=bool(edata.get("via_di_edge", False)),
-                                is_async_boundary=is_async_b,
-                                note=edata.get("note"),
-                                line=edata.get("line"),
-                            )
                         )
 
                         if callee_file:
                             touched_files.add(callee_file)
                         for res in resources_by_symbol.get(callee_sym, []):
                             touched_resources.add(res.resource_name)
+                        callee_prims = primitives_by_symbol.get(callee_sym, [])
                         for prim in callee_prims:
                             triggered_prims.add(prim.id)
 
-                        if callee_sym not in visited_depth:
+                        # De-noise: skip pure DTO ctors, redundant __init__, and plumbing
+                        callee_leaf = callee_sym.split(".")[-1]
+                        is_pure_data_ctor = (
+                            callee_sig is not None
+                            and callee_sig.kind == "class"
+                            and callee_role == UniversalRole.ENTITY_MODEL
+                        )
+                        is_redundant_init = (
+                            callee_leaf == "__init__"
+                            and callee_sym.rsplit(".", 1)[0] in classes_with_method_calls
+                        )
+                        is_plumbing = callee_leaf in _PLUMBING_CALL_NAMES and has_substantive_calls
+
+                        if not (is_pure_data_ctor or is_redundant_init or is_plumbing):
+                            is_async_b = bool(
+                                callee_prims
+                                and any(
+                                    p.kind
+                                    in {
+                                        ConcurrencyKind.BACKGROUND_TASK,
+                                        ConcurrencyKind.EVENT_PRODUCER,
+                                        ConcurrencyKind.THREAD_SPAWN,
+                                        ConcurrencyKind.ASYNC_SPAWN,
+                                    }
+                                    for p in callee_prims
+                                )
+                            )
+
+                            steps.append(
+                                FlowStep(
+                                    depth=depth,
+                                    caller=caller_sym,
+                                    callee=callee_sym,
+                                    caller_file=caller_file,
+                                    callee_file=callee_file,
+                                    callee_role=callee_role,
+                                    resolution_status=edata.get(
+                                        "resolution_status", ResolutionStatus.VERIFIED
+                                    ),
+                                    via_di_edge=bool(edata.get("via_di_edge", False)),
+                                    is_async_boundary=is_async_b,
+                                    note=edata.get("note"),
+                                    line=edata.get("line"),
+                                )
+                            )
+
+                        if (
+                            callee_sym not in visited_depth
+                            and not is_pure_data_ctor
+                            and not is_plumbing
+                        ):
                             visited_depth[callee_sym] = depth
                             queue.append((callee_sym, depth + 1))
 
@@ -1221,7 +1344,11 @@ class ArchitectureGraphAnalyzer:
             nx.betweenness_centrality(file_graph) if file_graph.number_of_nodes() > 2 else {}
         )
 
-        high_thresh = self.config.analysis.impact_high_dependents
+        key_file_count = max(sum(1 for m in modules if m.is_key_file), 1)
+        high_thresh = max(
+            self.config.analysis.impact_high_dependents,
+            math.ceil(0.25 * key_file_count),
+        )
         med_thresh = self.config.analysis.impact_medium_dependents
 
         impact_records: list[ImpactRecord] = []
@@ -1247,6 +1374,7 @@ class ArchitectureGraphAnalyzer:
                 or in_cyc
                 or (
                     mod.domain_ownership == DomainOwnership.MULTI_DOMAIN
+                    and len(direct_dependents) >= 2
                     and total_dependents >= med_thresh
                 )
             ):
