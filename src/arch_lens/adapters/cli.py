@@ -14,7 +14,7 @@ from arch_lens import __version__
 from arch_lens.config import CONFIG_FILENAME, load_config
 from arch_lens.core.models import RiskLevel
 from arch_lens.core.pipeline import AnalysisPipeline
-from arch_lens.generators.exporter import estimate_tokens, export_llms_context
+from arch_lens.generators.exporter import estimate_tokens, export_html_map, export_llms_context
 from arch_lens.generators.templates import (
     render_claude_md_template,
     render_default_config_yaml,
@@ -147,8 +147,16 @@ def sync(
         f"{high_risk_cnt} HIGH-risk file(s), {len(doc.dependency_graph.cycles)} cycle(s)",
     )
     summary.add_row(
-        "Context Token Budget",
-        f"~{report.estimated_markdown_tokens:,} tokens across 4 Markdown files",
+        "Interactive Visual Map",
+        str(report.html_map_path.relative_to(project_root)) if report.html_map_path else "—",
+    )
+    summary.add_row(
+        "Non-Tech Overview",
+        str(report.overview_md_path.relative_to(project_root)) if report.overview_md_path else "—",
+    )
+    summary.add_row(
+        "Context Size",
+        f"~{report.estimated_markdown_tokens:,} tokens across Markdown docs",
     )
     summary.add_row("Output Directory", str(report.context_dir.relative_to(project_root)))
     err_console.print(summary)
@@ -162,29 +170,46 @@ def export(
     ] = Path(),
     output: Annotated[
         Path | None,
-        typer.Option("--output", "-o", help="Custom output path for llms-context.md."),
+        typer.Option("--output", "-o", help="Custom output file path."),
     ] = None,
+    html: Annotated[
+        bool,
+        typer.Option(
+            "--html",
+            help="Export standalone interactive visual HTML map instead of Markdown bundle.",
+        ),
+    ] = False,
 ) -> None:
-    """Export merged `.ai-context/` into a single `llms-context.md` file."""
+    """Export `.ai-context/` as a single Markdown file or interactive visual HTML map."""
     project_root = root.resolve()
     try:
         cfg = load_config(project_root)
         pipeline = AnalysisPipeline(project_root, config=cfg)
         pipeline.load_or_sync(auto_refresh_stale=True)
-        out_file = export_llms_context(project_root, cfg, output_path=output)
+        if html:
+            out_file = export_html_map(project_root, cfg, output_path=output)
+        else:
+            out_file = export_llms_context(project_root, cfg, output_path=output)
     except Exception as exc:
         err_console.print(f"[bold red]Export failed:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    merged_text = out_file.read_text(encoding="utf-8")
-    tokens = estimate_tokens(merged_text)
     display_path = (
         out_file.relative_to(project_root) if out_file.is_relative_to(project_root) else out_file
     )
-    err_console.print(
-        f"[bold green]Exported[/bold green] {display_path} "
-        f"(~{tokens:,} tokens, {len(merged_text):,} chars)"
-    )
+    if html:
+        size_kb = out_file.stat().st_size / 1024
+        err_console.print(
+            f"[bold green]Exported interactive HTML map:[/bold green] {display_path} "
+            f"({size_kb:.1f} KB — open directly in Chrome/Edge)"
+        )
+    else:
+        merged_text = out_file.read_text(encoding="utf-8")
+        tokens = estimate_tokens(merged_text)
+        err_console.print(
+            f"[bold green]Exported[/bold green] {display_path} "
+            f"(~{tokens:,} tokens, {len(merged_text):,} chars)"
+        )
 
 
 @app.command()

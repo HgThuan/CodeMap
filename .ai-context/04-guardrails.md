@@ -30,17 +30,19 @@
 
 - `src/arch_lens/config.py` (**7** schemas): `AnalysisConfig`, `ArchLensConfig`, `ArchitectureConfig`, `DomainRuleConfig`, `OutputConfig`, `RoleOverrideConfig` (+1 more)
 - `src/arch_lens/core/models.py` (**25** schemas): `ApiContract`, `ContractsSummary`, `DataContract`, `ArchitectureDocument`, `CallSite`, `ConcurrencyHotspot` (+19 more)
+- `src/arch_lens/generators/humanizer.py` (**10** schemas): `BusinessNotes`, `BusinessNotesDomain`, `HumanArchitectureView`, `HumanCapabilityNode`, `HumanFeatureItem`, `HumanFeatureStep` (+4 more)
 
 ## 2. Key Technical Guardrails
 
 ### High-Blast-Radius Core Files (Test Thoroughly Before Editing)
-- 🔴 `src/arch_lens/core/models.py` — **15** direct / **2** indirect dependent(s)
-- 🔴 `src/arch_lens/config.py` — **11** direct / **1** indirect dependent(s)
+- 🔴 `src/arch_lens/core/models.py` — **16** direct / **4** indirect dependent(s)
+- 🔴 `src/arch_lens/config.py` — **11** direct / **4** indirect dependent(s)
+- 🔴 `src/arch_lens/generators/system_map.py` — **6** direct / **4** indirect dependent(s)
 - 🔴 `src/arch_lens/core/languages/base.py` — **4** direct / **5** indirect dependent(s)
-- 🔴 `src/arch_lens/generators/system_map.py` — **5** direct / **2** indirect dependent(s)
+- 🔴 `src/arch_lens/generators/flows_and_deps.py` — **3** direct / **4** indirect dependent(s)
+- 🔴 `src/arch_lens/generators/humanizer.py` — **3** direct / **3** indirect dependent(s)
 - 🔴 `src/arch_lens/core/scanner.py` — **3** direct / **3** indirect dependent(s)
 - 🔴 `src/arch_lens/core/languages/python.py` — **2** direct / **4** indirect dependent(s)
-- 🔴 `src/arch_lens/logging_config.py` — **2** direct / **1** indirect dependent(s)
 
 ### Cross-Domain Coupling (`⚠️` Overlapping Files)
 - ⚠️ `src/arch_lens/adapters/mcp_server.py` (`Entry`) shared across `McpServer, Serve`

@@ -7,7 +7,7 @@
 ### `Export`
 - **Entry Points:** `cli:export`
 - **Core Files:** _Uses shared engine/adapter modules below_
-- **Shared Foundation:** uses **17** shared file(s) (listed once in *Shared Foundation* below).
+- **Shared Foundation:** uses **20** shared file(s) (listed once in *Shared Foundation* below).
 
 ### `Init`
 - **Entry Points:** `cli:init`
@@ -21,7 +21,7 @@
 - **Cross-Domain Overlaps (2):**
   - ⚠️ `src/arch_lens/adapters/mcp_server.py` `(Entry)` — shared by `McpServer, Serve`
   - ⚠️ `src/arch_lens/logging_config.py` `(Logic)` — shared by `McpServer, Serve`
-- **Shared Foundation:** uses **16** shared file(s) (listed once in *Shared Foundation* below).
+- **Shared Foundation:** uses **19** shared file(s) (listed once in *Shared Foundation* below).
 
 ### `Serve`
 - **Entry Points:** `cli:serve`
@@ -34,9 +34,9 @@
 ### `Sync`
 - **Entry Points:** `cli:sync`
 - **Core Files:** _Uses shared engine/adapter modules below_
-- **Shared Foundation:** uses **17** shared file(s) (listed once in *Shared Foundation* below).
+- **Shared Foundation:** uses **20** shared file(s) (listed once in *Shared Foundation* below).
 
-### Shared Foundation (17 files — used across 3+ flows)
+### Shared Foundation (20 files — used across 3+ flows)
 
 - **`src/arch_lens/`**
   - `config.py` `(Data)` — Configuration schema and YAML loader for `.arch-lens.yaml`.
@@ -55,9 +55,12 @@
   - `typescript.py` `(Infra)` — Extensible tree-sitter extractor plugin for TypeScript / TSX source files.
 - **`src/arch_lens/generators/`**
   - `domain_tree.py` `(Logic)` — Generator for `.ai-context/02-domain-tree.md` (Zero-repetition Domain Map + Clean Tree).
-  - `exporter.py` `(Logic)` — Exporter combining `.ai-context/` artifacts into a single `llms-context.md` file.
+  - `executive_overview.py` `(Logic)` — Generator for `.ai-context/00-overview.md` (1-page jargon-free overview for Non-Tech & PM).
+  - `exporter.py` `(Logic)` — Exporters for single-file Markdown (`llms-context.md`) and visual HTML map.
   - `flows_and_deps.py` `(Logic)` — Generator for `.ai-context/03-flows-and-deps.md` (Clean linear paths + concise diagrams).
   - `guardrails.py` `(Logic)` — Generator for `.ai-context/04-guardrails.md` (Focused contracts, top risks & manual notes).
+  - `html_map.py` `(Logic)` — Self-contained interactive HTML visual architecture map (`architecture-map.html`).
+  - `humanizer.py` `(Data)` — Humanizer layer: translates static AST/graph facts into jargon-free views for humans.
   - `manual_blocks.py` `(Logic)` — Lossless extraction and fail-safe preservation of `<!-- MANUAL:START -->` blocks.
   - `system_map.py` `(Logic)` — Generator for `.ai-context/01-system-map.md` (30-second architectural brief).
 
@@ -86,9 +89,12 @@ Codemap/
         │   └── (+ 1 boilerplate: __init__.py)
         ├── generators/
         │   ├── domain_tree.py  (Logic) — Generator for `.ai-context/02-domain-tree.md` (Zero-repetition Domain Map + Clean Tree).
-        │   ├── exporter.py  (Logic) — Exporter combining `.ai-context/` artifacts into a single `llms-context.md` file.
+        │   ├── executive_overview.py  (Logic) — Generator for `.ai-context/00-overview.md` (1-page jargon-free overview for Non-Tech & PM).
+        │   ├── exporter.py  (Logic) — Exporters for single-file Markdown (`llms-context.md`) and visual HTML map.
         │   ├── flows_and_deps.py  (Logic) — Generator for `.ai-context/03-flows-and-deps.md` (Clean linear paths + concise diagrams).
         │   ├── guardrails.py  (Logic) — Generator for `.ai-context/04-guardrails.md` (Focused contracts, top risks & manual notes).
+        │   ├── html_map.py  (Logic) — Self-contained interactive HTML visual architecture map (`architecture-map.html`).
+        │   ├── humanizer.py  (Data) — Humanizer layer: translates static AST/graph facts into jargon-free views for humans.
         │   ├── manual_blocks.py  (Logic) — Lossless extraction and fail-safe preservation of `<!-- MANUAL:START -->` blocks.
         │   ├── system_map.py  (Logic) — Generator for `.ai-context/01-system-map.md` (30-second architectural brief).
         │   ├── templates.py  [Init] (Logic) — Bootstrap templates for `.arch-lens.yaml` and `CLAUDE.md` used by `arch-lens init`.
