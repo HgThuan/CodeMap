@@ -30,7 +30,7 @@
 
 - `src/arch_lens/config.py` (**7** schemas): `AnalysisConfig`, `ArchLensConfig`, `ArchitectureConfig`, `DomainRuleConfig`, `OutputConfig`, `RoleOverrideConfig` (+1 more)
 - `src/arch_lens/core/models.py` (**25** schemas): `ApiContract`, `ContractsSummary`, `DataContract`, `ArchitectureDocument`, `CallSite`, `ConcurrencyHotspot` (+19 more)
-- `src/arch_lens/generators/humanizer.py` (**10** schemas): `BusinessNotes`, `BusinessNotesDomain`, `HumanArchitectureView`, `HumanCapabilityNode`, `HumanFeatureItem`, `HumanFeatureStep` (+4 more)
+- `src/arch_lens/generators/humanizer.py` (**9** schemas): `BusinessNotes`, `BusinessNotesDomain`, `HumanArchitectureView`, `HumanCapabilityNode`, `HumanFeatureItem`, `HumanFileRow` (+3 more)
 
 ## 2. Key Technical Guardrails
 

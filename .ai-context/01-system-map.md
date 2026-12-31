@@ -4,7 +4,7 @@
 
 - **Architecture:** `clean_hexagonal` (*auto_detected*) — 3 Port -> Adapter DI binding(s) detected; 1 [PORT / CONTRACT] module(s); 5 inferred business/feature domain(s)
 - **Stack:** `python` (29) | Frameworks: `MCP (FastMCP)`, `NetworkX`, `Pydantic`, `Rich`, `Tree-sitter`, `Typer` | Package: `uv`
-- **Scale:** 29 files (8,873 lines) | Cycles: **0** | Concurrency Hotspots: **0**
+- **Scale:** 29 files (9,179 lines) | Cycles: **0** | Concurrency Hotspots: **0**
 - **Core Bottlenecks (`HIGH` impact):** `src/arch_lens/core/models.py`, `src/arch_lens/config.py`, `src/arch_lens/generators/system_map.py`, `src/arch_lens/core/languages/base.py`
 
 ## 2. Architecture Diagram

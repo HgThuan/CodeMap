@@ -78,6 +78,9 @@ def test_interactive_html_map_is_self_contained_and_xss_safe(hexagonal_repo: Pat
     assert "<!DOCTYPE html>" in html_text
     assert "📖 Non-Tech" in html_text
     assert "🛠️ Kỹ thuật" in html_text
+    assert "Chọn Node Khởi Đầu" in html_text
+    assert "IntersectionObserver" in html_text
+    assert "getFocusedSubgraph" in html_text
     # Self-contained: zero external CDN stylesheet/script URLs
     assert "https://" not in html_text
     assert 'src="http' not in html_text

@@ -55,14 +55,6 @@ class HumanInputNode(StrictModel):
     connected_capabilities: list[str] = Field(default_factory=list)
 
 
-class HumanFeatureStep(StrictModel):
-    plain: str
-    technical: str
-    file_path: str | None = None
-    via_di: bool = False
-    is_dynamic: bool = False
-
-
 class HumanFeatureItem(StrictModel):
     id: str
     title: str
@@ -71,10 +63,9 @@ class HumanFeatureItem(StrictModel):
     flow_type: str
     summary: str
     plain_steps: list[str] = Field(default_factory=list)
-    steps: list[HumanFeatureStep] = Field(default_factory=list)
     linear_path: str = ""
     entry_file: str = ""
-    touched_files: list[str] = Field(default_factory=list)
+    touched_file_count: int = 0
     touched_resource_ids: list[str] = Field(default_factory=list)
     has_unresolved: bool = False
 
@@ -541,12 +532,11 @@ def build_human_view(
                 trigger_plain = fl.name
                 trigger_tech = fl.entry_point_id
 
-            # Build plain-language steps & technical steps
+            # Build concise plain-language steps (max 5)
             plain_steps: list[str] = [f"Tiếp nhận yêu cầu ({trigger_plain})"]
-            tech_steps: list[HumanFeatureStep] = []
             seen_plain: set[str] = {plain_steps[0]}
 
-            for st in fl.steps[:12]:
+            for st in fl.steps[:10]:
                 callee_sig = sym_by_qname.get(st.callee)
                 callee_mod = mod_by_file.get(st.callee_file) if st.callee_file else None
                 if st.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED:
@@ -559,19 +549,9 @@ def build_human_view(
                 else:
                     p_desc = f"Thực hiện bước: {_humanize_identifier(st.callee.split('.')[-1])}"
 
-                if p_desc not in seen_plain and len(plain_steps) < 6:
+                if p_desc not in seen_plain and len(plain_steps) < 5:
                     seen_plain.add(p_desc)
                     plain_steps.append(p_desc)
-
-                tech_steps.append(
-                    HumanFeatureStep(
-                        plain=p_desc,
-                        technical=f"{st.caller.split('.')[-1]} → {st.callee}",
-                        file_path=st.callee_file or st.caller_file,
-                        via_di=st.via_di_edge,
-                        is_dynamic=st.resolution_status == ResolutionStatus.DYNAMIC_UNRESOLVED,
-                    )
-                )
 
             # Link resources touched by this flow
             flow_res_ids: set[str] = set()
@@ -591,10 +571,11 @@ def build_human_view(
 
             if flow_res_ids:
                 res_names = ", ".join(
-                    resources_map[r].title for r in sorted(flow_res_ids) if r in resources_map
+                    resources_map[r].title for r in sorted(flow_res_ids)[:4] if r in resources_map
                 )
                 if res_names:
-                    plain_steps.append(f"Tương tác dữ liệu / dịch vụ: {res_names}")
+                    extra_r = f" (+{len(flow_res_ids) - 4} khác)" if len(flow_res_ids) > 4 else ""
+                    plain_steps.append(f"Tương tác dữ liệu / dịch vụ: {res_names}{extra_r}")
 
             feature_items.append(
                 HumanFeatureItem(
@@ -605,10 +586,9 @@ def build_human_view(
                     flow_type=fl.flow_type.value,
                     summary=doc_line or f_title,
                     plain_steps=plain_steps,
-                    steps=tech_steps,
                     linear_path=format_linear_flow_path(fl),
                     entry_file=fl.entry_file,
-                    touched_files=fl.touched_files,
+                    touched_file_count=len(fl.touched_files),
                     touched_resource_ids=sorted(flow_res_ids),
                     has_unresolved=fl.has_unresolved_hops,
                 )
